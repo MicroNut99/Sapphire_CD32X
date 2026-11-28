@@ -164,6 +164,19 @@ s=s.replace("static int colours(Bg2 *b, const V32 *v, uint16_t *chgd)\n{","uint3
 open(p,'w').write(s)
 PYE
 fi
+# docs/111 (SPRSTAT=1, diagnostic only): sprites unchanged since the buffer's last drawing but drawn again because a
+# square under them changed (sap_spr_same, a dump)
+if [ "${SPRSTAT:-0}" = 1 ]; then
+  python3 - "$B/tools/m3rt/rt_spr.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="        if (same[i]) {\n            int hit = 0;"
+assert s.count(a)==1
+s=s.replace(a,"        if (same[i]) {\n            sap_spr_same++;\n            int hit = 0;")
+s=s.replace("#define SPR_YT spr_ytop\n","#define SPR_YT spr_ytop\nuint32_t sap_spr_same;\n",1)
+open(p,'w').write(s)
+PYE
+fi
 # docs/107 (PADLESS=0 without): the SDRAM docs/105 found empty - dxspeed.ld's ALIGN(1024) before the hot halves and the bss's
 # ALIGN(1024) + PAD_RAM + PAD_RT for a base RAM and Rt the engine does not have (1,760 bytes) - left out, in the build's copy
 [ "${PADLESS:-0}" = 1 ] && python3 - "$B/saeng/dxspeed.ld" <<'PYE'
