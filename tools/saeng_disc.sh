@@ -78,6 +78,92 @@ PYE
 [ "${COLNOW:-1}" = 1 ] && { patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_bg5.patch"; RTX_COLNOW=1; }   # (docs/83: a new screen's colours before its entries; COLNOW=0 without)
 [ "${BLACK:-1}" = 1 ] && { patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_black.patch"; RTX_BLACK=1; }   # (docs/100: while every background colour is black, the Genesis colours nothing is placed on are set black; BLACK=0 without)
 [ "${STABLE:-1}" = 1 ] && { patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_stable.patch"; RTX_STABLE=1; }   # (docs/102: a pack placed again keeps its old names - only what really moved is redrawn; STABLE=0 without)
+# docs/110 (QUICK=0 without): the colours' quick path. In stage 1 the colours were placed again in half the pictures,
+# 539 of 1,019 times for palette 9's values alone (its colours cycle) - each time the whole placement, while the master
+# waits for the secondary. When the indices in use are as at the last placement and every palette whose values changed
+# has each changed index on a Genesis slot of its own (exactly, not merged, not shared), the new values go into those
+# slots - the same as the placement would give - and nothing else is done; anything else, the placement as before.
+if [ "${QUICK:-1}" = 1 ]; then
+  PADLESS=1                                        # (its code grows the SDRAM code past the hot halves' 1 KB step: the room docs/105 found)
+  python3 - "$B/tools/m3rt/rt_bg2.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+def one(a,b):
+    global s
+    assert s.count(a)==1, a[:80]
+    s=s.replace(a,b)
+one("""    int ok;                                       /* (a pack failing picture after picture - stage 0 and 1's colours""",
+"""    const uint32_t sap_ch0 = ch;                  /* (Sapphire docs/110: before any forced look below) */
+    int ok;                                       /* (a pack failing picture after picture - stage 0 and 1's colours""")
+one("""    if (ch == b->colhash) ok = b->col_ok;
+    else if (b->hold)""", """    int sap_q = 0;
+    if (ch != b->colhash && ch == sap_ch0 && b->col_ok && sap_qvalid) {   /* (docs/110: the quick path) */
+        sap_q = 1;
+        for (int p = 0; p < 16 && sap_q; p++) {
+            if (b->used[p] != sap_qused[p]) { sap_q = 0; break; }
+            if (!b->used[p] || sap_palh(b, v, p) == sap_qh[p]) continue;
+            const int g = b->g[p]; if (g < 0) { sap_q = 0; break; }
+            for (int i = 1; i < 16; i++) if (b->used[p] & B16(i)) {
+                const int j = b->m[p][i]; if (!j) { sap_q = 0; break; }
+                const unsigned c = v->color[p * 16 + i] & 0x1FF;
+                if (c == b->gcol[g][j]) continue;
+                if (b->gref[g][j] != 1 || (b->lossy[p] & B16(i))) { sap_q = 0; break; } }
+        }
+        if (sap_q) { for (int p = 0; p < 16; p++) if (b->used[p]) { const int g = b->g[p];
+                for (int i = 1; i < 16; i++) if (b->used[p] & B16(i)) b->gcol[g][b->m[p][i]] = (uint16_t)(v->color[p * 16 + i] & 0x1FF);
+                sap_qh[p] = sap_palh(b, v, p); }
+            sap_quick_n++; }
+    }
+    if (sap_q) ok = b->col_ok;
+    else if (ch == b->colhash) ok = b->col_ok;
+    else if (b->hold)""")
+one("""    else ok = sap_cover_colours(b, v, chgd, ne, nbat, &ch);""", """    else { ok = sap_cover_colours(b, v, chgd, ne, nbat, &ch); sap_qnote(b, v); }""")
+one("""    else { ok = colours(b, v, chgd); b->fails = ok ? 0 : b->fails + 1; if (b->fails >= BG2_FAILS) { b->hold = BG2_HOLD; b->fails = 0; } }
+#endif
+    b->colhash = ch; b->col_ok = ok;""", """    else { ok = colours(b, v, chgd); sap_qnote(b, v); b->fails = ok ? 0 : b->fails + 1; if (b->fails >= BG2_FAILS) { b->hold = BG2_HOLD; b->fails = 0; } }
+#endif
+    b->colhash = ch; b->col_ok = ok;""")
+one("static int colours(Bg2 *b, const V32 *v, uint16_t *chgd)\n{", """/* (Sapphire docs/110: the quick path's record of the last placement - each palette's indices in use and a hash of their
+   values) */
+static uint16_t sap_qused[16]; static uint32_t sap_qh[16]; static int sap_qvalid; uint32_t sap_quick_n;
+static uint32_t sap_palh(const Bg2 *b, const V32 *v, int p)
+{
+    uint32_t h = (2166136261u ^ b->used[p]) * 16777619u;
+    for (int i = 1; i < 16; i++) if (b->used[p] & B16(i)) h = (h ^ (v->color[p * 16 + i] & 0x1FF)) * 16777619u;
+    return h;
+}
+static void sap_qnote(const Bg2 *b, const V32 *v)
+{
+    for (int p = 0; p < 16; p++) { sap_qused[p] = b->used[p]; sap_qh[p] = b->used[p] ? sap_palh(b, v, p) : 0; }
+    sap_qvalid = 1;
+}
+static int colours(Bg2 *b, const V32 *v, uint16_t *chgd)
+{""")
+open(p,'w').write(s)
+PYE
+fi
+# docs/110 (COLSTAT=1, a diagnostic build only - with SND=0 for the room): what makes the colours be placed again -
+# per palette, pictures where its values / its indices in use changed when colours() ran (sap_colstat[], a dump)
+if [ "${COLSTAT:-0}" = 1 ]; then
+  python3 - "$B/tools/m3rt/rt_bg2.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="    if (ch == b->colhash) ok = b->col_ok;\n"
+assert s.count(a)==1
+s=s.replace(a,"""    {   static uint16_t lc[256], lu[16];
+        if (ch != b->colhash) { sap_colstat[0]++;
+            for (int p = 0; p < 16; p++) { int dv = 0;
+                if (b->used[p] != lu[p]) sap_colstat[2 + 16 + p]++;
+                for (int i = 1; i < 16; i++) if ((b->used[p] & B16(i)) && (v->color[p * 16 + i] & 0x1FF) != lc[p * 16 + i]) dv = 1;
+                if (dv) sap_colstat[2 + p]++; } }
+        else sap_colstat[1]++;
+        for (int p = 0; p < 16; p++) { lu[p] = b->used[p]; for (int i = 1; i < 16; i++) lc[p * 16 + i] = v->color[p * 16 + i] & 0x1FF; }
+        if (x32_set) sap_colstat[34] |= x32_set; }
+"""+a)
+s=s.replace("static int colours(Bg2 *b, const V32 *v, uint16_t *chgd)\n{","uint32_t sap_colstat[40];\nstatic int colours(Bg2 *b, const V32 *v, uint16_t *chgd)\n{",1)
+open(p,'w').write(s)
+PYE
+fi
 # docs/107 (PADLESS=0 without): the SDRAM docs/105 found empty - dxspeed.ld's ALIGN(1024) before the hot halves and the bss's
 # ALIGN(1024) + PAD_RAM + PAD_RT for a base RAM and Rt the engine does not have (1,760 bytes) - left out, in the build's copy
 [ "${PADLESS:-0}" = 1 ] && python3 - "$B/saeng/dxspeed.ld" <<'PYE'
@@ -124,6 +210,8 @@ fi
 cd "$B"
 [ "${SND:-1}" = 1 ] && RTX="${RTX:+$RTX }-DGOT_SND $([ "${ADPCM:-1}" = 1 ] && echo -DSAP_ADPCM || echo -DSAP_NO_ADPCM)"
 [ "${MENU:-1}" = 1 ] && RTX="${RTX:+$RTX }-DGOT_MENU"
+# docs/109 (EVENPACE=1, off: measured worse): an even pace - each picture on for the same number of frames (main.c SAP_PACE)
+[ "${EVENPACE:-0}" = 1 ] && RTX="${RTX:+$RTX }-DSAP_PACE"
 VER=${VER:-$(cat "$REPO/tools/VERSION")}   # (docs/72: the kit's version - on the menu's title and STATUS; tools/VERSION, one more a kit)
 RTX="${RTX:+$RTX }-DDX_CRUMBS -DGOT_PACKED -DSAP_CDFADE -DSPR_YLIM -DGOT_VER=$VER"
 # docs/79 (the owner, 16 Nov: "You can control of the stack now"; in the build's copy only, VSWRAP=0 without; with docs/80's VSTOP it cures the jump): VSPLIT's

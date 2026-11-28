@@ -715,6 +715,7 @@ static uint16_t cram_shadow[256], cram_pend[256];
 #define CRAM_FIRST 1
 #endif
 static int pace_req = -1; static uint32_t pace_n, pace_last, pace_missed, pace_worst, pace_shown_at;
+uint32_t pace_p;                                              /* (docs/109: the pace chosen, frames a picture) */
 static volatile int pal_go = -1;                              /* (the buffer whose colours are in cram_pend) */
 #ifdef LIST_TIMES
 /* DIAG (RTX=-DLIST_TIMES, docs/123): a picture's chain through the frame buffer, in watchdog ticks (4,096 clocks), 8
@@ -1213,6 +1214,21 @@ static void draw_hook(V32 *v)
             const int e = n ? n - 1 : 0;                      /* (the end word: bg2_frame's count includes it) */
             if (e < 15900 && L[e] == 0) { const int w = eng_bands_list(L + e); if (w) L[e + w] = 0; }
             else eng_bands_send();
+        }
+#endif
+#ifdef SAP_PACE
+        {   /* docs/109 (PACE=1): an even pace - each picture on for P frames, P the fewest that 14 of the last 16 pictures
+               were ready in (drawn, frames after the picture before came on, + 1), 1 to 4. A picture ready sooner waits:
+               its list sent at the start of the frame before its blank. One ready later goes as soon as it can, as
+               before; the pictures after it set P again. The game itself runs at 60 on the cart whatever this does */
+            static uint8_t ph[16]; static uint32_t pi;
+            const uint32_t rel = gTicks - pace_last;
+            ph[pi++ & 15] = (uint8_t)(rel > 7 ? 7 : rel);
+            unsigned cnt[8] = { 0 }; for (int i = 0; i < 16; i++) cnt[ph[i]]++;
+            unsigned acc = 0, P = 4;
+            for (unsigned r = 0; r < 4; r++) { acc += cnt[r]; if (acc >= 14) { P = r + 1; break; } }
+            pace_p = P;
+            while (gTicks - pace_last + 1 < P) { LT_POLL(); CDG_SPIN(0x17); }
         }
 #endif
         bg2_sent++; bg2_words += (uint32_t)n;
