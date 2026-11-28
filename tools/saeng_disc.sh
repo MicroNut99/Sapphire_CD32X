@@ -109,9 +109,15 @@ one("""    if (ch == b->colhash) ok = b->col_ok;
                 if (c == b->gcol[g][j]) continue;
                 if (b->gref[g][j] != 1 || (b->lossy[p] & B16(i))) { sap_q = 0; break; } }
         }
+        /* (v40, docs/112: only the palettes whose values changed, only the indices that differ from their slot - v39
+           wrote every palette in use: an unchanged palette's merged (approximate) index put its true colour into a
+           slot it shares, and one not on the plane (g < 0) wrote outside the table. sap_quick_v39: how often that was) */
         if (sap_q) { for (int p = 0; p < 16; p++) if (b->used[p]) { const int g = b->g[p];
-                for (int i = 1; i < 16; i++) if (b->used[p] & B16(i)) b->gcol[g][b->m[p][i]] = (uint16_t)(v->color[p * 16 + i] & 0x1FF);
-                sap_qh[p] = sap_palh(b, v, p); }
+                const uint32_t h = sap_palh(b, v, p);
+                if (h == sap_qh[p]) continue;
+                for (int i = 1; i < 16; i++) if (b->used[p] & B16(i)) { const unsigned c = v->color[p * 16 + i] & 0x1FF;
+                    if (b->gcol[g][b->m[p][i]] != c) b->gcol[g][b->m[p][i]] = (uint16_t)c; }
+                sap_qh[p] = h; }
             sap_quick_n++; }
     }
     if (sap_q) ok = b->col_ok;
@@ -125,7 +131,7 @@ one("""    else { ok = colours(b, v, chgd); b->fails = ok ? 0 : b->fails + 1; if
     b->colhash = ch; b->col_ok = ok;""")
 one("static int colours(Bg2 *b, const V32 *v, uint16_t *chgd)\n{", """/* (Sapphire docs/110: the quick path's record of the last placement - each palette's indices in use and a hash of their
    values) */
-static uint16_t sap_qused[16]; static uint32_t sap_qh[16]; static int sap_qvalid; uint32_t sap_quick_n;
+static uint16_t sap_qused[16]; static uint32_t sap_qh[16]; static int sap_qvalid; uint32_t sap_quick_n, sap_quick_v39;
 static uint32_t sap_palh(const Bg2 *b, const V32 *v, int p)
 {
     uint32_t h = (2166136261u ^ b->used[p]) * 16777619u;
@@ -148,7 +154,7 @@ if [ "${COLSTAT:-0}" = 1 ]; then
   python3 - "$B/tools/m3rt/rt_bg2.c" <<'PYE'
 import sys
 p=sys.argv[1]; s=open(p).read()
-a="    if (ch == b->colhash) ok = b->col_ok;\n"
+a="    int sap_q = 0;\n" if "    int sap_q = 0;\n" in s else "    if (ch == b->colhash) ok = b->col_ok;\n"
 assert s.count(a)==1
 s=s.replace(a,"""    {   static uint16_t lc[256], lu[16];
         if (ch != b->colhash) { sap_colstat[0]++;

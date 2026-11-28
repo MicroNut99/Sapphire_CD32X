@@ -1,5 +1,7 @@
 # 107. sap_stable in SDRAM, tried (23 Nov 2026)
 
+> **Corrected by docs/112 (28 Nov):** the rates below differ by less than the spread between memory layouts. "No gain seen" stands; "costs 8 %" is not shown.
+
 **No kit; v38 stays.** The owner: "Continue" (docs/106's next step 1).
 
 Switches added to `tools/saeng_disc.sh`, both **off** by default:

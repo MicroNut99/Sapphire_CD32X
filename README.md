@@ -7,6 +7,17 @@ as an **EDCD** game (the disc started from the Mega EverDrive PRO, on the
 the 32X drawing the sprites, the HuC6280 program recompiled for the SH2, Mednafen as the reference.
 **The plan: [docs/01_PLAN.md](docs/01_PLAN.md). What has been measured: [docs/02_M0_MEASURED.md](docs/02_M0_MEASURED.md).**
 
+**Where it stands (28 Nov 2026, [docs/112](docs/112_THE_AUDIT.md)):** the newest kit is `console_sd_v40` (untested on
+the console; v39 withdrawn). Since the play-through below: kits v7-v27, a fault from the owner's videos a kit
+(`tools/CHANGES.txt` has a line each, docs/72-97) - two-player play, the ADPCM, the status bar's split, the colours'
+32X cover, STEADY BLINK, the hit flash, the English lines; v28-v33 withdrawn (docs/99: back to v27 at the owner's
+word); v34-v36 the specks before the intro's city, lost tiles, fewer colour flashes (docs/100-102); **v37-v38 the
+frame rate** (docs/103-104: stage 1 in ares 18 -> 23 pictures a second - the status bar's splits in the picture's
+list, the 68000 no longer taking the line interrupt at every step of it); docs/105-111 what was tried after and not
+kept (code in SDRAM, a ring of map lines, an even pace) and why; v40 the colours' quick path. **Open:** stage 1's
+rate on the console (the owner: still too low at v38) - no software change found that moves it; ares cannot resolve
+under ~2 pictures a second (docs/112); what still flashes (the owner's list awaited).
+
 **The console, played through (14 Nov 2026, [docs/71](docs/71_THE_CONSOLE_PLAYED_THROUGH.md)):** with fit 6 the owner played
 the game from the title to the ending on the console. Music added to the attract demos (the stage's own track). His 36
 videos gone through: the biggest fault is wrong colours for whole areas in scenes with more colours than the Genesis

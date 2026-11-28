@@ -57,6 +57,11 @@ void spr_draw_rng(const SprCmd *k, int n, int buf, int ya, int yb);   /* (docs/6
 #endif
 
 volatile uint32_t gTicks = 0;
+#ifdef SAP_LAYPAD
+/* (docs/112, measuring only: RTX=-DSAP_LAYPAD=<bytes> moves the bss that follows - the same program at another place
+   against the SH2's cache; a change's rate is the median over a few of these, not one run's) */
+uint8_t sap_laypad[SAP_LAYPAD] __attribute__((used));
+#endif
 #ifdef SAP_TRACE
 /* docs/84 (diagnostic builds only, TRACE=1): each picture's steps with their time, through SDRAM past the cache (both
    SH2s and the blank write it): 64 entries of {step | blank count << 8, value, watchdog ticks}; ares's --dump-sdram */
@@ -1243,9 +1248,7 @@ static void draw_hook(V32 *v)
 #endif
         pace_req = cur ^ 1; pal_go = cur ^ 1;                 /* (the swap: pace_vbi, at the next blank) */
 #ifndef SAP_PADVB
-    #ifndef SAP_PADVB
     MARS_SYS_COMM6 = (short)pace_missed;
-#endif
 #endif
         return;
     }

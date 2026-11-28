@@ -344,6 +344,19 @@ Read `CLAUDE.md` first.
      finds the faults; `tools/bg2` (GoT's harness: `/tmp/bgh/build.sh` = its build.sh + `sap_bg2.patch`, DX at 8dd9b47)
      shows the colours' merge at frames 30,500-30,716 (16 palettes, 232 colours: 10.8 % off). **Next: the merge's choice
      of colours; the white lines (ares frame 48,060); the console's late split.**
+  66. **docs/72-112, the console rounds (kits v7-v40)** - read `tools/CHANGES.txt` (a line a kit), then docs/99 (why v27
+     is the base), docs/103-104 (the frame rate), docs/106 (what holds a slow picture), docs/112 (the audit). **How it
+     is done now:** build `bash tools/saeng_disc.sh /home/claude/repos/CD32X-BootCamp /home/claude/draculax_32x
+     /home/claude/gate-of-thunder_cd32x /home/claude/work /home/claude/work/<tag>` (switches at the top of the script,
+     each naming its doc; `tools/VERSION` is the kit's number, shown in the menu); run `work/sxrun.sh <tag> <build>
+     15500 --swaps` with `SAPX_MASKS=work/inp_playL.u16 SAPX_POKES=work/pokes_playL.u32`; rates `tools/sap_gaps.py
+     work/sx/<tag>/out.txt` - **the median of three layouts (`RTX=-DSAP_LAYPAD=0/208/464`), never one run**
+     (docs/112). Counters: a global in SDRAM read from `--dump-sdram <frame>:<file>` at its `nm` address. Local ares
+     diagnostics (never pushed): `ARES_PCHIST`, `ARES_PCTRACE`, `ARES_PRWIN`, `ARES_VRAMRATE`, `ARES_GENLOG`. The kit:
+     `Sapphire_EDCD.32X` (= `<build>/edboot/SAPENG_PK.32X`) + fit 4's `mega-pro.rbf` (md5 8ac45e06) + `VERSION.txt` to
+     the owner's `Sapphire\console_sd_vNN\`. **The owner's rules:** one change a kit; "untested" until he has run it;
+     one exact path, the newest kit only; the subtitles and the menu as v27 has them - never widen `gm_wipe`; look at
+     his videos, do not answer from notes; SDRAM is full (bss below 0x0603E800), the core is full (99 %).
 ## 2. Where things live
 
 | What | Where | In git? |

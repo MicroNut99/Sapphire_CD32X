@@ -12,6 +12,8 @@ then shows it gone. A green ares run is never a console pass.
 | 4 | v5 | A row of wrong tiles just above the status bar; the status bar's text at the top (stage 5) | no | the V split's timing on the console | open |
 | 5 | v5 | A thin dashed line down the screen's right edge | no | not known | open |
 | 6 | v7 | In-game audio missing (the owner) | plays | not known | open |
+| 7 | v32-v33 | The picture broken after the options menu | no | the menu's wipe cleared the 32X side columns (docs/99): the harness did not open the menu | cured by going back to v27 |
+| 8 | v38 | The frame rate in play still too low (the owner, 23 Nov; no video reached the session) | stage 1 ~23 pictures a second | ares's rate moves ~2 a second with the program's place in memory (docs/112); the console's own rate is not measured (the menu's STATUS page would give it) | open |
 
 Rules taken from these:
 1. Nothing is "fixed" on an ares run. A kit is "untested on the console" until the owner has run it.

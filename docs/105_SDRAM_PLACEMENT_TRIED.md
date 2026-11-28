@@ -1,5 +1,7 @@
 # 105. Code in SDRAM: what v38 has where, and one placement tried (23 Nov 2026)
 
+> **Corrected by docs/112 (28 Nov):** the rates below differ by less than the spread between memory layouts (~2 a second in stage 1). Only "no gain seen" stands, not "slower".
+
 **No kit; v38 stays as it is.** The owner's reminder (23 Nov): the 68000 in work RAM, small code that caches over
 unrolled code, the hot functions and inner loops in SDRAM, weighed against the SDRAM the game needs.
 

@@ -1,5 +1,7 @@
 # 110. v39: the colours' quick path (28 Nov 2026)
 
+> **Corrected by docs/112 (28 Nov): v39 is withdrawn.** Its quick path also wrote palettes that had not changed (wrong colours in shared slots, 1,337 times in the test run); part of the title's gain below came from that. v40 has the corrected path: title ~+2 a second, stage 1 unchanged.
+
 **State: untested on the console.** Item 2 of the owner's list ("Do everything on the list. Go").
 
 ## Measured first (`COLSTAT=1 SND=0`, a counting build; stage 1, playL 9,000-15,480)
