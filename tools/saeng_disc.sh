@@ -211,6 +211,44 @@ p=sys.argv[1]; s=open(p).read(); a="    __sdcode_end = .;\n"; assert s.count(a)=
 s=s.replace(a,"    . = ALIGN(16);\n    *(.sdlast.*)\n"+a); open(p,'w').write(s)
 PYE
 fi
+# docs/116 (X32SPR=1): with sprites on the screen the plane counts as changing a lot only from X32SPR_MIN tiles a picture
+# (a new screen), not 24 (the stages' own tile animation passes 24 in most pictures), and held X32SPR_HOLD pictures, not 30
+# (stage 1 passes 160 now and then: held 30 it ran at 19.4 pictures a second, not 23); bg2_ntchg: the count, to watch
+if [ "${X32SPR:-0}" = 1 ]; then
+  python3 - "$B/tools/m3rt/rt_bg2.c" "${X32SPR_MIN:-160}" "${X32SPR_HOLD:-8}" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="    if (ntchg >= 24) x32_heavy = 30; else if (x32_heavy) x32_heavy--;   /* (Sapphire docs/82) */\n"
+assert s.count(a)==1
+s=s.replace(a,"    bg2_ntchg = ntchg;\n    if (ntchg >= (bg2_x32_spr ? %s : 24)) x32_heavy = bg2_x32_spr ? %s : 30; else if (x32_heavy) x32_heavy--;   /* (Sapphire docs/116: with sprites, held %s pictures) */\n" % (sys.argv[2], sys.argv[3], sys.argv[3]))
+a="int bg2_x32_all, bg2_x32_allow;"
+assert s.count(a)==1
+s=s.replace(a,"int bg2_ntchg, bg2_x32_spr;   /* (Sapphire docs/116: the tiles changed in the last picture; sprites on the screen) */\n"+a)
+open(p,'w').write(s)
+PYE
+fi
+# docs/116 (SPRBOX=0 without): a sprite's old box, to be cleared, is worked out again from its entry - over the lines
+# sprites show on now (spr_ytop / spr_ylim). When those moved and the old box lies outside them, geo() returns 0 and
+# leaves the box unset: spr_clear then ran with garbage rows (ares, recording playL, the briefing before stage 4: the
+# master in spr_clear from ares frame 52,892 on, the game stopped for good; garbage rows also write over other memory).
+# Here the old box over all lines, and nothing cleared if even that finds none
+if [ "${SPRBOX:-1}" = 1 ]; then
+  python3 - "$B/tools/m3rt/rt_spr.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="            Geo o; geo(le, &o);\n"
+assert s.count(a)==1
+b="""            Geo o; int og;                          /* (Sapphire docs/116: over all lines; none - nothing to clear) */
+            { const int yl = spr_ylim, yt = spr_ytop; spr_ylim = SPR_LINES; spr_ytop = 0; og = geo(le, &o); spr_ylim = yl; spr_ytop = yt; }
+            if (og) {
+"""
+s=s.replace(a,b)
+a="            const uint16_t m = cols(&o); for (int r = o.y0 >> 4; r <= (o.y1 - 1) >> 4; r++) dirty[r] |= m;\n        }\n"
+assert s.count(a)==1
+s=s.replace(a,"            const uint16_t m = cols(&o); for (int r = o.y0 >> 4; r <= (o.y1 - 1) >> 4; r++) dirty[r] |= m;\n            }\n        }\n")
+open(p,'w').write(s)
+PYE
+fi
 python3 "$B/.dx/tools/m2_machine.py" "$B/gen" > /dev/null
 SV=
 if [ "${SAVE:-1}" = 1 ]; then
@@ -492,6 +530,7 @@ PYE
 [ -n "${SLOW:-}" ] && RTX="$RTX -DSAP_SLOW=$SLOW"
 [ -n "${TRACE:-}" ] && RTX="$RTX -DSAP_TRACE"   # (docs/84: diagnostic builds only - each picture's steps timed, for --dump-sdram)
 [ -n "${RTX_X32ALL:-}" ] && RTX="$RTX -DSAP_X32ALL"
+[ -n "${RTX_X32ALL:-}" ] && [ "${X32SPR:-0}" = 1 ] && RTX="$RTX -DSAP_X32SPR"   # (docs/116: a new screen drawn by the 32X with sprites on it too; X32SPR=1)
 [ -n "${RTX_COLNOW:-}" ] && RTX="$RTX -DSAP_COLNOW"
 [ -n "${RTX_BLACK:-}" ] && RTX="$RTX -DSAP_BLACK"
 [ -n "${RTX_STABLE:-}" ] && RTX="$RTX -DSAP_STABLE"

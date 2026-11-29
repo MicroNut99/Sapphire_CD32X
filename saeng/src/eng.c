@@ -889,8 +889,17 @@ static void bgx_slots(uint16_t taken, int bg_on)
     {   int none = 1;                                         /* (no sprite on the screen: CR's sprite bit is on in the intro) */
         for (int i = 0; i < 64 && none; i++) { const int y = eng_v.sat[4 * i] & 0x3FF, x = eng_v.sat[4 * i + 1] & 0x3FF;
             if (y > 0 && y < 64 + 240 && x > 0 && x < 32 + 256 + 32) none = 0; }
+#ifdef SAP_X32SPR
+        /* docs/116: with sprites too - a new screen (a boss's death: the flames, 2 palettes; ares, recording playL
+           36,175-36,211) was seen as the old stage for 0.3 s, then in patches as its list went out over pictures. Its
+           palettes go to the 32X while the plane changes a lot (rt_bg2's x32_heavy), as many as the sprites leave room */
+        extern int bg2_x32_spr;                               /* (rt_bg2: a new screen then only from X32SPR_MIN tiles) */
+        bg2_x32_allow = bg_on && gm_col != 2; bg2_x32_spr = !none;
+        if (bg2_x32_allow && none) bg2_x32_room = 15; }
+#else
         bg2_x32_allow = bg_on && none && gm_col != 2; }
     if (bg2_x32_allow) bg2_x32_room = 15;
+#endif
 #endif
     bg2_x32_budget = gm_col == 1 ? 4096 : 256;                /* (docs/68: AUTO - the 32X's palettes 256 entries of the map at most:
                                                                  the title's small ones, not stage 1's large; EXACT - any) */
@@ -1072,6 +1081,48 @@ static void eng_noflash(void)
     }
     if (onec && !gm_flash) eng_red_blend(onec);
 }
+/* docs/116 (the owner's v42 videos: stage 5's boss a white silhouette two pictures in three; "There will be no sprite or
+   icons flashing in the game"): the bosses drawn as background tiles flash by a background palette made one colour -
+   white $1FF or red $038 - for a frame (the PC machine, recording playL, every frame's colours: palette 15 at 71,244-
+   72,523, 337 runs of 1-4 frames, one of 51 as the boss comes in; stage 3's whole-screen white, palette 14, 8 frames four
+   times at 46,140-46,397). With HIT FLASH off such a palette is shown with the colours it last had (BGF_MAX frames at
+   most: longer, it is the game's own picture). The title's fade to white (6,529-6,575: every palette, two or more at
+   once from its start) is left alone: two or more palettes one colour at once - none is held */
+#define BGF_MAX 64
+__attribute__((section(".rodata.sap_steady"), noinline)) static void eng_bgflash(void)
+{
+    static uint16_t keep[16][16]; static uint32_t since[16]; static uint16_t have;
+    if (gm_flash) { have = 0; return; }
+    {   /* the backdrop (colour 0) $1FC for a frame as a bomb goes off and as it ends (the PC machine: 143 times in playL,
+           each a single frame, 160 frames apart; ares v43a: a whole picture pale yellow over stage 5's space) - kept as it was */
+        static uint16_t c0; static uint32_t c0_since = 0xFFFFFFFFu; static uint8_t c0_have;
+        if ((eng_v.color[0] & 0x1FF) == 0x1FC && c0_have) {
+            const uint32_t now = ENG_R(ENG_W6, 0x20E08);
+            if (c0_since == 0xFFFFFFFFu) c0_since = now;
+            if (now - c0_since <= 8) eng_v.color[0] = c0; else c0_have = 0;
+        } else if ((eng_v.color[0] & 0x1FF) != 0x1FC) { c0 = eng_v.color[0]; c0_have = 1; c0_since = 0xFFFFFFFFu; }
+    }
+    unsigned one = 0;
+    for (int p = 0; p < 16; p++) {
+        const uint16_t *c = eng_v.color + 16 * p; const unsigned c1 = c[1] & 0x1FF; int u = c1 == 0x1FF || c1 == 0x038;
+        for (int i = 2; i < 16 && u; i++) u = (c[i] & 0x1FF) == c1;
+        if (u) one |= 1u << p;
+    }
+    if (one & (one - 1)) { have = 0; return; }                /* (two or more: a fade, not a hit) */
+    const uint32_t now = one ? ENG_R(ENG_W6, 0x20E08) : 0;
+    for (int p = 0; p < 16; p++) {
+        uint16_t *c = eng_v.color + 16 * p;
+        if (one >> p & 1) {
+            if (!(have >> p & 1)) continue;
+            if (since[p] == 0xFFFFFFFFu) since[p] = now;
+            if (now - since[p] > BGF_MAX) { have &= (uint16_t)~(1u << p); continue; }
+            for (int i = 1; i < 16; i++) c[i] = keep[p][i];
+        } else {
+            for (int i = 1; i < 16; i++) keep[p][i] = c[i];
+            have |= (uint16_t)(1u << p); since[p] = 0xFFFFFFFFu;
+        }
+    }
+}
 /* docs/85 (the owner, v19: "The Main title also looks great except for a white flash. If that's part of the design
    then please remove it"): it is the game's - before the title (START / CONFIG) it fades every colour to white and
    holds it (Mednafen, recording playL: frames 6,516-6,576, colour 0 grey $049 -> $1FF, 33-262 colours white), and the
@@ -1145,7 +1196,7 @@ static void eng_picture(uint32_t done)
        way: the Genesis' display off keeps its blank flag up, and the 68000's list waits for it to fall) */
     if (ENG_SPR_ON(eng_v.t.CR)) for (int i = 0; i < 256; i++) eng_v.sat[i] = ENG_R(ENG_W6, 0x20C00 + 2 * i);
     else for (int i = 0; i < 256; i++) eng_v.sat[i] = 0;
-    eng_steady_merge(); eng_noflash(); eng_nowhite();
+    eng_steady_merge(); eng_noflash(); eng_bgflash(); eng_nowhite();
     spr_prio();
 }
 /* docs/50: the console showed blocks of the picture wrong and staying wrong (the intro's planet): a block is copied
@@ -1486,7 +1537,7 @@ static void eng_apply(void)                                   /* (eng_picture an
     eng_v.BXR = eng_stg.r[0]; eng_v.BYR = eng_stg.r[1]; eng_v.MWR = eng_stg.r[2]; eng_v.t.CR = eng_stg.r[3];
     if (ENG_SPR_ON(eng_v.t.CR)) for (int i = 0; i < 256; i++) eng_v.sat[i] = eng_stg.sat[i];
     else for (int i = 0; i < 256; i++) eng_v.sat[i] = 0;
-    eng_steady_merge(); eng_noflash(); eng_nowhite();
+    eng_steady_merge(); eng_noflash(); eng_bgflash(); eng_nowhite();
     spr_prio();
     for (int i = 0; i < 224 * 2; i++) eng_lines[i] = eng_stg.lines[i];
     eng_scroll_bands();

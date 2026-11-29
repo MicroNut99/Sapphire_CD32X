@@ -150,6 +150,14 @@ static void at_frame(void *user, long k)                       /* the frame's en
         if (getenv("PRINT_HASH")) printf("frame %ld hash %08x\n", k, sapm_hash(0));   /* (as the ares model's DRACX_HASHES) */
         if (!quiet) { printf("frame %ld md5 ", k); for (int i = 0; i < 16; i++) printf("%02x", md[i]); printf("\n"); }
         if (getenv("RUN_STATE") && atol(getenv("RUN_STATE")) == k) sapm_state_text();
+        {   /* docs/116, COL_LOG=<file>: each frame's 512 colours + BXR BYR MWR CR + the map's palette counts (16 words) */
+            static FILE *cf; static int on = -1;
+            if (on < 0) { on = getenv("COL_LOG") != NULL; if (on) cf = fopen(getenv("COL_LOG"), "wb"); }
+            if (cf) { uint16_t r[4], n[16] = { 0 }; sapm_regs(r, r + 1, r + 2, r + 3);
+                      const uint16_t *vr = sapm_vram(); const int ne = 32 << ((r[2] >> 4 & 3) == 0 ? 0 : (r[2] >> 4 & 3) == 1 ? 1 : 2);
+                      for (int a = 0; a < ne * ((r[2] >> 6 & 1) ? 64 : 32) && a < 4096; a++) n[vr[a] >> 12]++;
+                      fwrite(sapm_colors(), 2, 512, cf); fwrite(r, 2, 4, cf); fwrite(n, 2, 16, cf); }
+        }
         const long every = getenv("RUN_DUMP_EVERY") ? atol(getenv("RUN_DUMP_EVERY")) : 0;   /* or every n frames: <file>.<k> */
         if ((getenv("RUN_DUMP") && atol(getenv("RUN_DUMP")) == k) || (every > 0 && k % every == 0 && k >= (getenv("RUN_DUMP_FROM") ? atol(getenv("RUN_DUMP_FROM")) : 0))) {   /* the state after frame k, as trace_main.c's RUN_DUMP */
             char name[1100]; const char *base = getenv("RUN_DUMP_FILE") ? getenv("RUN_DUMP_FILE") : "run_dump.bin";
