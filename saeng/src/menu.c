@@ -119,6 +119,11 @@ static void gm_status(void)
     gm_mid(16, "STATUS", GM_HI);
     { char t[32] = "PROGRAM V       CORE STEP   "; gm_num(t + 9, GOT_VER, 2);
       t[26] = "O123456789ABCDEF"[gm_core >> 4]; t[27] = "O123456789ABCDEF"[gm_core & 15]; gm_text(40, 36, t, GM_TXT); }   /* (Sapphire's core: A1) */
+#ifdef SAP_MDP
+    {   extern int eng_mdp; extern uint32_t eng_mdp_n;      /* (docs/113: who plays the music - MD+, the drive, not known yet) */
+        char t[32] = "MUSIC FROM            CMDS    "; const char *w = eng_mdp == 1 ? "MD+  " : eng_mdp == 0 ? "DRIVE" : "?    ";
+        for (int i = 0; i < 5; i++) t[11 + i] = w[i]; gm_num(t + 27, eng_mdp_n, 3); gm_text(40, 46, t, GM_TXT); }
+#endif
     { char t[32] = "PICTURES A SECOND        . "; gm_num(t + 22, gm_stv.pps10 / 10, 3); t[26] = (char)('0' + gm_stv.pps10 % 10); gm_text(40, 56, t, GM_TXT); }
     { char t[32] = "SLOWEST PICTURE         /6O"; gm_num(t + 20, gm_stv.worst, 4); gm_text(40, 70, t, GM_TXT); }
     { char t[32] = "ENGINE FRAMES A SECOND     "; gm_num(t + 23, gm_stv.fps, 4); gm_text(40, 84, t, GM_TXT); }

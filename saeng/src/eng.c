@@ -1476,6 +1476,23 @@ static int eng_track_of(uint32_t lba)
     for (int n = first; n <= last; n++) if (w[16 + 4 * n] <= lba) t = n;
     return t;
 }
+#ifdef SAP_MDP
+/* docs/113: MD+ - the EverDrive's player (krikzz's mdp.sv) takes the game's play / stop from the SD card's
+   Sapphire_EDCD.cue. Command 105 (BootCamp mdplus/merge_mdp.py): the 68000 writes 0xCD54, 0, the command at cart
+   0x03F7FA, RV = 1 - so the secondary parked (ed_cmd). The first command (a stop) is the test: "RATE" at 0x03F7F6 once
+   it is open = MD+ (eng_mdp 1), anything else = the drive's 45 / 54 as before (0). A command waits (up to 3 blanks)
+   while MD+ still works on the one before (0x03F7FE not 0). eng_mdp_n: commands sent; shown on STATUS? (not yet) */
+int eng_mdp = -1; uint32_t eng_mdp_n;
+static void eng_mdp_send(uint16_t c)
+{
+    if (eng_mdp == 1) { volatile uint16_t *st = (volatile uint16_t *)0x2203F7FEu; const uint32_t t = gTicks;
+        while (*st && gTicks - t < 3) { } }
+    MARS_SYS_COMM2 = c; COMM12_16 = 0xFFFF;
+    if (!ed_cmd(105)) { eng_cdfail++; eng_cdlast = 0x6900; return; }
+    eng_mdp_n++;
+    if (eng_mdp < 0) { volatile uint16_t *r = (volatile uint16_t *)0x2203F7F6u; eng_mdp = r[0] == 0x5241 && r[1] == 0x5445; }
+}
+#endif
 static void eng_audio(void)
 {
     const uint32_t w3 = ENG_R(ENG_W7, 0x40006), w4 = ENG_R(ENG_W7, 0x40008);
@@ -1495,6 +1512,16 @@ static void eng_audio(void)
     eng_aud = a;
     cdr_busy = 1;
     for (int n = 0; n < 4000000 && MARS_SYS_COMM0 != 0; n++) { LT_POLL(); }
+#ifdef SAP_MDP
+    if (eng_mdp < 0) eng_mdp_send(0x1300);                    /* (docs/113: the test - a stop) */
+    if (eng_mdp == 1) {
+        if (now) { const int t = eng_track_of(a & 0x1FFFFF), disc = t == 1 ? 2 : t;
+            if (disc >= 2) { eng_mdp_send((uint16_t)(((a >> 24 & 3) == 3 ? 0x1200 : 0x1100) | disc)); eng_plays++; eng_playing = 1; } }
+        else if (was && eng_playing) { eng_mdp_send(0x1300); eng_playing = 0; }
+        cdr_busy = 0;
+        return;
+    }
+#endif
     if (now) {
         const int t = eng_track_of(a & 0x1FFFFF), disc = t == 1 ? 2 : t;
         if (disc >= 2) { MARS_SYS_COMM2 = (uint16_t)(disc | ((a >> 24 & 3) == 3 ? 0 : 0x8000));

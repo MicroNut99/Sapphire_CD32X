@@ -217,6 +217,58 @@ if [ "${SAVE:-1}" = 1 ]; then
   python3 "$BCS/sdcard/subcpu/merge_sdsave.py" "$B" "$BCS" > "$B/merge_sdsave.log" || { cat "$B/merge_sdsave.log"; exit 1; }
   SV="EDCD_SAVE=1 SDSAVE=1 SDSAVE_OUT=76 SDSAVE_IN=77"; RTX="${RTX:+$RTX }-DSAP_SDSAVE"
 fi
+# docs/113 (MDP=0 without): MD+ - the EverDrive plays the music from the SD card (Sapphire_EDCD.cue / .bin beside the
+# .32X; tools/sap_mdp_cue.py). The BootCamp's mdplus/merge_mdp.py in the build's copy (command 105, the listener's
+# route to 0x03F7FA), MDP=1 M1MDP=1 to its build; the launcher opens MD+ once before it starts the Sega CD (MD+'s mode
+# is then MD+, not Mega-CD, whatever the Sega CD writes: krikzz's mdp_mode); the program (eng.c SAP_MDP) sends the
+# game's play / stop as MD+ commands when MD+ answers "RATE", the drive's commands 45 / 54 otherwise.
+MDPV=
+if [ "${MDP:-1}" = 1 ]; then
+  python3 "$BCS/mdplus/merge_mdp.py" "$B" > "$B/merge_mdp.log" || { cat "$B/merge_mdp.log"; exit 1; }
+  # (its three words in words: krikzz's mdp.sv takes only a word write - we_lo and we_hi both. merge_mdp's CHILLY_RV_MEMCPY
+  #  copies bytes unless the listener is built M1WORDS=1, which would also put every other copy - the SD save's - in words;
+  #  SAFE_CART_XFER_W is words for this copy alone, by the same route: m1_xfer, m1_cart's MDP line, m1_rvcpy. ares saw no
+  #  command with the bytes)
+  python3 - "$B/stack/subcpu/main.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a = "do_md_cmd3(MD_CMD_CHILLY_RV_MEMCPY, 0x400000 + 0x03F7FA, 0x200000, 6);"
+assert s.count(a) == 1
+s = s.replace(a, "do_md_cmd3(MD_CMD_SAFE_CART_XFER_W, 0x200000, 0x400000 + 0x03F7FA, 6);   /* (Sapphire docs/113: words) */")
+open(p, 'w').write(s)
+PYE
+  (cd "$B" && python3 tools/check_boot.py --update > /dev/null) || { echo "*** check_boot --update after the MD+ word copy"; exit 1; }
+  python3 - "$B/edboot/edcd_md.s" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a = "| 3. the Sega CD"
+assert s.count(a) == 1
+s = s.replace(a, """| (Sapphire docs/113) MD+ opened and closed once, before the Sega CD is started: krikzz's mdp_mode then stays in
+| MD+'s mode (a Sega CD write at 0xA12000 can put it in its Mega-CD mode only while it has neither). From work RAM:
+| RV = 1 takes the cart away from where this runs. Without MD+ the two writes only reach bank 0's unused 0x03F7FA.
+        lea     sap_mdp_open(pc),a0
+        lea     0xFF8000,a1
+        move.w  #(sap_mdp_end-sap_mdp_open)/2-1,d0
+1:      move.w  (a0)+,(a1)+
+        dbra    d0,1b
+        jsr     0xFF8000
+
+""" + a)
+a = "        .align  2\nbios_list:\n"
+assert s.count(a) == 1
+s = s.replace(a, """        .align  2
+sap_mdp_open:                           /* (Sapphire docs/113) */
+        move.b  #1,0xA15107
+        move.w  #0xCD54,0x03F7FA
+        move.w  #0x0000,0x03F7FA
+        move.b  #0,0xA15107
+        rts
+sap_mdp_end:
+""" + a)
+open(p, 'w').write(s)
+PYE
+  MDPV="MDP=1 M1MDP=1"; RTX="${RTX:+$RTX }-DSAP_MDP"
+fi
 python3 "$REPO/tools/sap_files.py" "$W/disc/sapphire.cue" "$W/sys/syscard3.pce" "$B/saeng/cd" > /dev/null
 rm -f "$B/saeng/cd/SYSCARD.BIN"
 if [ -n "$MUSIC" ]; then
@@ -224,8 +276,11 @@ if [ -n "$MUSIC" ]; then
   for n in 1 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     d=$([ $n = 1 ] && echo 2 || echo $n); cp "$MUSIC/Track $(printf %02d $n).wav" "$B/saeng/music/Track$(printf %02d $d).wav"
   done
-  RTX="${RTX:+$RTX }-DGOT_AUDIO"
 fi
+# docs/113: the music path (GOT_AUDIO: the game's CD-DA followed - commands 45 / 54, or MD+) is on in every build now, MUSIC=
+# or not: v38-v40 were built without MUSIC= and so had no music at all (v37 had it). AUDIO=0: without (ares comparisons with
+# docs/103-112's numbers, which were measured without it).
+[ "${AUDIO:-1}" = 1 ] && RTX="${RTX:+$RTX }-DGOT_AUDIO"
 cd "$B"
 [ "${SND:-1}" = 1 ] && RTX="${RTX:+$RTX }-DGOT_SND $([ "${ADPCM:-1}" = 1 ] && echo -DSAP_ADPCM || echo -DSAP_NO_ADPCM)"
 [ "${MENU:-1}" = 1 ] && RTX="${RTX:+$RTX }-DGOT_MENU"
@@ -477,7 +532,7 @@ PV=; [ "${PADVB:-1}" = 1 ] && { PV="PADVB=1"; RTX="$RTX -DSAP_PADVB"; }   # (doc
                                                                            #  so ares's logs have no engine frame: PADVB=0 for the comparison runs)
 env PACKED=1 EDCD_PACKED=1 EDCD_W0=15 GEN="$B/gen" ENG=1 MARKS=1 SPR=1 PACE=1 BG=1 SEC=2 CDR=1 RT_LEAVE_ASM=0 ${RTX:+RTX="$RTX"} X32=${X32:-1} \
     GAME=saeng DISC_NAME=SAPENG CART=16 M1PAGE=1 EDCD=1 FBCART=1 CDRING=1 GENPLANE=1 VSPLIT=1 FBVDP=1 STREAM=1 CARTW=1 CDFADE=1 \
-    $([ "${VSS:-1}" = 1 ] && echo VSSWAP=1 HWIN=1) $SV $PV \
+    $([ "${VSS:-1}" = 1 ] && echo VSSWAP=1 HWIN=1) $SV $PV $MDPV \
     ROOTDIR=/opt/toolchains/sega bash build.sh > "$B/build.log" 2>&1 || { tail -20 "$B/build.log"; exit 1; }
 python3 "$REPO/tools/sap_pack.py" "$B/edboot/EDCD.32X" "$B/stack/subcpu/ROMS/GAME.32X" "$W/track02.pak" "$B/saeng/cd/SAPFWTAB.BIN" \
     "$W/sys/syscard3.pce" -o "$B/edboot/SAPENG_PK.32X"
