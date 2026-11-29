@@ -134,8 +134,31 @@ static uint32_t sp_cdpeek(uint32_t a)
 #ifdef SAP_CDFADE
 static uint8_t mus_off;                                       /* (104 not answered once: a stack without it - not sent again) */
 static uint32_t mus_sent = 0xFFFFFFFFu, mus_n;
+#ifdef SAP_MDP
+extern int eng_mdp; static void eng_mdp_send(uint16_t c);
+static uint8_t mus_mdp_paused;                                /* (docs/114: a fade-out made MD+'s pause with its fade) */
+#endif
 static void mus_level(uint32_t level, uint32_t slope)
 {
+#ifdef SAP_MDP
+    /* docs/114 (the owner, from krikzz's msu-md Readme): MD+'s 0x15vv sets the music's volume (0-255), 0x13ff pauses with a
+       fade of ff 75ths of a second, 0x1400 resumes. A level at once: 0x15 with level * 255 / 0x400. A fade to 0: the pause
+       with the fade in the time the slope gives (the drive's 75 a second: level / slope; at most 255 = 3.4 s - the game's
+       6 s fades end sooner); a level after such a fade, with no track started since: resume, then the volume */
+    if (eng_mdp == 1) {
+        if (slope == 0 && level == mus_sent) return;
+        if (slope && level == 0) {
+            const uint32_t from = mus_sent <= 0x400u ? mus_sent : 0x400u, t = (from + slope - 1) / slope;
+            eng_mdp_send((uint16_t)(0x1300 | (t > 255 ? 255 : t))); mus_mdp_paused = 1;
+        } else {
+            if (mus_mdp_paused) { eng_mdp_send(0x1400); mus_mdp_paused = 0; }
+            const uint32_t v = level >= 0x400u ? 255u : level * 255u / 0x400u;
+            eng_mdp_send((uint16_t)(0x1500 | v));
+        }
+        mus_sent = slope ? 0xFFFFFFFEu : level; mus_n++;
+        return;
+    }
+#endif
     if (mus_off || (slope == 0 && level == mus_sent)) return;
     cdr_busy = 1;                                             /* (before the wait: the blank's commit must not come between, Dracula X docs/194) */
     for (int n = 0; n < 4000000 && MARS_SYS_COMM0 != 0; n++) { LT_POLL(); }
@@ -1516,8 +1539,17 @@ static void eng_audio(void)
     if (eng_mdp < 0) eng_mdp_send(0x1300);                    /* (docs/113: the test - a stop) */
     if (eng_mdp == 1) {
         if (now) { const int t = eng_track_of(a & 0x1FFFFF), disc = t == 1 ? 2 : t;
-            if (disc >= 2) { eng_mdp_send((uint16_t)(((a >> 24 & 3) == 3 ? 0x1200 : 0x1100) | disc)); eng_plays++; eng_playing = 1; } }
-        else if (was && eng_playing) { eng_mdp_send(0x1300); eng_playing = 0; }
+            if (disc >= 2) { eng_mdp_send((uint16_t)(((a >> 24 & 3) == 3 ? 0x1200 : 0x1100) | disc)); eng_plays++; eng_playing = 1;
+#ifdef SAP_CDFADE
+                mus_mdp_paused = 0; mus_sent = 0xFFFFFFFFu;   /* (docs/114: the menu's level, or 0 in a fade, for each track) */
+                mus_level(eng_fade_sent && !demo ? 0 : MUS_FULL(), 0); cdr_busy = 1;
+#endif
+            } }
+        else if (was && eng_playing) { eng_mdp_send(0x1300); eng_playing = 0;
+#ifdef SAP_CDFADE
+            mus_mdp_paused = 0;                               /* (a stop: no resume after it) */
+#endif
+        }
         cdr_busy = 0;
         return;
     }
