@@ -214,7 +214,7 @@ fi
 # docs/116 (X32SPR=1): with sprites on the screen the plane counts as changing a lot only from X32SPR_MIN tiles a picture
 # (a new screen), not 24 (the stages' own tile animation passes 24 in most pictures), and held X32SPR_HOLD pictures, not 30
 # (stage 1 passes 160 now and then: held 30 it ran at 19.4 pictures a second, not 23); bg2_ntchg: the count, to watch
-if [ "${X32SPR:-0}" = 1 ]; then
+if [ "${X32SPR:-1}" = 1 ]; then
   python3 - "$B/tools/m3rt/rt_bg2.c" "${X32SPR_MIN:-160}" "${X32SPR_HOLD:-8}" <<'PYE'
 import sys
 p=sys.argv[1]; s=open(p).read()
@@ -530,7 +530,7 @@ PYE
 [ -n "${SLOW:-}" ] && RTX="$RTX -DSAP_SLOW=$SLOW"
 [ -n "${TRACE:-}" ] && RTX="$RTX -DSAP_TRACE"   # (docs/84: diagnostic builds only - each picture's steps timed, for --dump-sdram)
 [ -n "${RTX_X32ALL:-}" ] && RTX="$RTX -DSAP_X32ALL"
-[ -n "${RTX_X32ALL:-}" ] && [ "${X32SPR:-0}" = 1 ] && RTX="$RTX -DSAP_X32SPR"   # (docs/116: a new screen drawn by the 32X with sprites on it too; X32SPR=1)
+[ -n "${RTX_X32ALL:-}" ] && [ "${X32SPR:-1}" = 1 ] && RTX="$RTX -DSAP_X32SPR"   # (docs/116: a new screen drawn by the 32X with sprites on it too; X32SPR=1)
 [ -n "${RTX_COLNOW:-}" ] && RTX="$RTX -DSAP_COLNOW"
 [ -n "${RTX_BLACK:-}" ] && RTX="$RTX -DSAP_BLACK"
 [ -n "${RTX_STABLE:-}" ] && RTX="$RTX -DSAP_STABLE"
