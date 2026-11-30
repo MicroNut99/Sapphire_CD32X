@@ -23,3 +23,7 @@ file needed), README-CD32X "Sapphire CD32X on the console against ares: the two 
 build gives v43's stage 1 exactly as the local one (21.3 pictures a second, the same gaps). The table: console (v42,
 docs/115) against ares with `ARES_32X_TIMING=console` and `=everdrive`; the measure that compares the two SH2s is LATE
 (the master reading the secondary's palette choice before it is made): console 71 %, ares 52 %.
+
+Pushed: ares_android `main` `e5b440a` (v1.16). Figures on it, v43 through playL: `console` 21.3 pictures a second, LATE
+52 %, re-read 55 %; `everdrive` 19.4, LATE 55 %, re-read 52 %; the console (v42) 20.2, 71 %, 50 %. For Sapphire runs use
+`ARES_32X_TIMING=everdrive` from now on (the closer of the two). The local diagnostics stay on the local branch only.
