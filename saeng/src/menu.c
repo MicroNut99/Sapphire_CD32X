@@ -36,7 +36,7 @@
 #if __has_include("subs_en.h")
 #include "subs_en.h"                                        /* (docs/77: SAP_SUBS, sap_subs_en[5][3]) */
 #endif
-enum { GM_RESUME, GM_STAGE, GM_LIVES, GM_INF, GM_INFCR, GM_AUTO,
+enum { GM_RESUME, GM_STAGE, GM_LIVES, GM_INF, GM_INFCR, GM_INV, GM_AUTO,
 #ifdef SAP_CDFADE
        GM_MUS,
 #endif
@@ -60,6 +60,10 @@ static struct { uint16_t pps10, worst, fps, xpal, xcells, xmost; uint32_t moves,
 #define GOT_VER 2                                             /* (Sapphire's engine program: v1 docs/67's first, v2 its second) */
 #endif
 static uint8_t gm_open, gm_sel, gm_page, gm_wipe_n, gm_pal, gm_autofire, gm_stage = 1, gm_core, gm_banner, gm_lives = 3;
+#ifndef SAP_INV0
+#define SAP_INV0 0                                            /* (a test build: -DSAP_INV0=1 starts with it on) */
+#endif
+static uint8_t gm_inv = SAP_INV0;                             /* (docs/118: INVULNERABLE) */
 static uint8_t gm_inf, gm_lives_on, gm_fx = 8, gm_mus = 8;    /* (Sapphire: infinite lives; the menu set the lives; the effects' and the music's levels 0-8) */
 static uint8_t gm_col;                                        /* (docs/68, COLOURS: 0 AUTO - the 32X draws a background palette the Genesis has
                                                                  no room for while those it draws hold 256 entries of the map at most;
@@ -154,13 +158,14 @@ static void gm_draw(void)                                     /* the menu, whole
     { char t[24] = "SAPPHIRE CD32X  V   "; gm_num(t + 17, GOT_VER, 2); gm_mid(14, t, GM_TXT); }   /* (docs/72: the kit's number, tools/VERSION) */
     gm_mid(24, "OPTIONS", GM_DIM);
     for (int i = 0; i < GM_N; i++) {
-        const uint8_t c = i == gm_sel ? GM_HI : GM_TXT; const int y = 32 + 9 * i;   /* (docs/91: fourteen, 9) */   /* (docs/68: ten items 12 lines apart; docs/86: thirteen, 10 - the high score no longer over STATUS) */
+        const uint8_t c = i == gm_sel ? GM_HI : GM_TXT; const int y = 32 + (17 * i) / 2;   /* (docs/118: fifteen, 8.5; docs/91: fourteen, 9) */   /* (docs/68: ten items 12 lines apart; docs/86: thirteen, 10 - the high score no longer over STATUS) */
         gm_text(48, y, i == gm_sel ? ">" : " ", c);
         if (i == GM_RESUME) gm_text(64, y, "RESUME", c);
         else if (i == GM_STAGE) { char t[24] = "STAGE SELECT    < 1 >"; t[18] = (char)('0' + gm_stage); gm_text(64, y, t, c); }
         else if (i == GM_LIVES) { char t[24] = "LIVES           < 3 >"; t[18] = (char)('0' + gm_lives); gm_text(64, y, t, c); }
         else if (i == GM_INF) gm_text(64, y, gm_inf ? "INFINITE LIVES  < ON >" : "INFINITE LIVES  < OFF >", c);
         else if (i == GM_INFCR) gm_text(64, y, gm_infcr ? "INFINITE CREDIT < ON >" : "INFINITE CREDIT < OFF >", c);
+        else if (i == GM_INV) gm_text(64, y, gm_inv ? "INVULNERABLE    < ON >" : "INVULNERABLE    < OFF >", c);
         else if (i == GM_AUTO) gm_text(64, y, gm_autofire ? "AUTOFIRE        < ON >" : "AUTOFIRE        < OFF >", c);
 #ifdef SAP_CDFADE
         else if (i == GM_MUS) { char t[24] = "MUSIC VOLUME    < 8 >"; t[18] = (char)('0' + gm_mus); gm_text(64, y, t, c); }
@@ -186,6 +191,7 @@ static void gm_draw(void)                                     /* the menu, whole
     else if (gm_sel == GM_LIVES) gm_mid(184, gm_in_stage ? "A: SET THE SHIPS LEFT NOW" : "A NEW GAME STARTS WITH THEM", GM_DIM);
     else if (gm_sel == GM_INF) gm_mid(184, "THE SHIPS LEFT KEPT", GM_DIM);
     else if (gm_sel == GM_INFCR) gm_mid(184, "THE CREDITS KEPT AT 9", GM_DIM);
+    else if (gm_sel == GM_INV) gm_mid(184, "NOTHING HITS THE SHIP IN A STAGE", GM_DIM);
     else if (gm_sel == GM_AUTO) gm_mid(184, "HOLD I: THE SHIP FIRES ON", GM_DIM);
     else if (gm_sel == GM_STATUS) gm_mid(184, "A: HOW THE CONSOLE RUNS IT", GM_DIM);
     else if (gm_sel == GM_STEADY) gm_mid(184, "ON: NO SLOW FLICKER, FEWER PICTURES", GM_DIM);

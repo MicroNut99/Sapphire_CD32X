@@ -124,6 +124,7 @@ static uint32_t sp_cdpeek(uint32_t a)
                                                                  starts; the game's CONFIGURATION sets 1-9. docs/86: found by the
                                                                  PC machine's RAM, 4 -> 3 at a game's start; poked 9, the player
                                                                  select read CREDITS 8 in ares) */
+#define SP_SAFE_AT 0xA004u                                    /* (CD RAM: the ship can be hit - $FF, 0 while it explodes; docs/118) */
 #define SP_LIVES_AT 0xA00Cu                                   /* (CD RAM: the ships left - the old route's poke, docs/58) */
 #define SP_STAGE_AT 0x069Cu                                   /* (base RAM: the stage, less one - docs/58) */
 #define SP_SCORE_AT 0xA070u                                   /* (CD RAM: the score / 10, its bytes at $A070, $A072, $A074 - docs/63) */
@@ -209,7 +210,7 @@ static void sv_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] =
 static uint32_t sv_get32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static void sv_data(uint8_t *d)
 {
-    d[0] = SV_VER; d[1] = gm_lives; d[2] = gm_lives_on; d[3] = gm_inf; d[4] = (uint8_t)(gm_autofire | gm_infcr << 1 | (gm_steady ^ 1) << 2);   /* (docs/91: bit 2 = STEADY BLINK off: older saves keep it on) */   /* (docs/86: INFINITE CREDIT in bit 1) */
+    d[0] = SV_VER; d[1] = gm_lives; d[2] = gm_lives_on; d[3] = gm_inf; d[4] = (uint8_t)(gm_autofire | gm_infcr << 1 | (gm_steady ^ 1) << 2 | gm_inv << 3);   /* (docs/91: bit 2 = STEADY BLINK off: older saves keep it on) */   /* (docs/86: INFINITE CREDIT in bit 1) */
 #ifdef SAP_CDFADE
     d[5] = gm_mus;
 #else
@@ -248,7 +249,7 @@ static void sv_load(void)                                     /* at the start: t
     const uint32_t h = sv_get32(r + 8);
     if (sv_get32(r + 4) != SV_LEN || sv_get32(r + 12) != ~h || sv_fnv(d, SV_LEN) != h || d[0] != SV_VER) { gm_sv_state = 3; return; }
     if (d[1] >= 1 && d[1] <= 9) gm_lives = d[1];
-    gm_lives_on = d[2] != 0; gm_inf = d[3] != 0; gm_autofire = d[4] & 1; gm_infcr = d[4] >> 1 & 1; gm_steady = !(d[4] >> 2 & 1);
+    gm_lives_on = d[2] != 0; gm_inf = d[3] != 0; gm_autofire = d[4] & 1; gm_infcr = d[4] >> 1 & 1; gm_steady = !(d[4] >> 2 & 1); gm_inv = d[4] >> 3 & 1;
 #ifdef SAP_CDFADE
     if (d[5] <= 8) gm_mus = d[5];
 #endif
@@ -375,6 +376,7 @@ static uint32_t gm_pad(uint16_t p, uint32_t b, uint32_t f)
             if (gm_sel == GM_LIVES && dir) { gm_lives = (uint8_t)((gm_lives + 8 + dir) % 9 + 1); gm_lives_on = 1; }
             if (gm_sel == GM_INF && (dir || ok)) { gm_inf ^= 1; if (gm_inf) gm_lives_on = 1; }
             if (gm_sel == GM_INFCR && (dir || ok)) gm_infcr ^= 1;   /* (docs/86) */
+            if (gm_sel == GM_INV && (dir || ok)) gm_inv ^= 1;   /* (docs/118) */
             if (gm_sel == GM_AUTO && (dir || ok)) gm_autofire ^= 1;
 #ifdef GOT_SND
             if (gm_sel == GM_FX && dir) { const int v = gm_fx + dir; gm_fx = (uint8_t)(v < 0 ? 0 : v > 8 ? 8 : v); SND_VOL = gm_fx; }
@@ -447,6 +449,19 @@ static uint8_t sap_stage_seen = 0xFF;                         /* (the stage whos
 static void sap_tick(uint32_t f)
 {
     const unsigned cr = eng_v.t.CR & 0xFF;
+    {   /* docs/118, INVULNERABLE (the owner: "add invulnerability to the options menu"). Found on the PC machine (recording
+           playL, every instruction of the frames 9,093-9,095, a ship lost): each frame the game works out whether the ship can
+           be hit ($2018 per player, code at $688D) from CD RAM $A000 and $A004 - $A004 is $FF while the ship plays and 0 while
+           it explodes; with it 0 the two hit tests ($6BC8 enemies, $6F41 their shots) pass the ship over. Held at 0 every 10
+           frames from the stage's start: no ship lost in frames 8,920-20,000 (ten without it), the ship drawn and moving every
+           frame. Put back to $FF when the option is turned off in a stage. (Tried first, wrong: $A052, the 88 frames after a
+           ship comes back - holding it changed nothing.) f is a picture's frame, so the writes go by frame distance */
+        static uint32_t inv_f; static uint8_t inv_was;
+        const int st = (cr == 0x8C || cr == 0xCC) && sap_lives >= 1 && sap_lives <= 9;
+        if (gm_inv && st && f - inv_f >= 10) { sp_cdpoke(SP_SAFE_AT, 0); inv_f = f; }
+        if (!gm_inv && inv_was && st) sp_cdpoke(SP_SAFE_AT, 0xFF);
+        inv_was = gm_inv;
+    }
     if (f % 30 == 0) {
         sap_lives = (uint8_t)sp_cdpeek(SP_LIVES_AT);
         if (!sap_lives_was && sap_lives && gm_lives_on && !gm_mac && sap_lives != gm_lives) { sp_cdpoke(SP_LIVES_AT, gm_lives); sap_lives = gm_lives; }
@@ -1088,6 +1103,41 @@ static void eng_noflash(void)
    times at 46,140-46,397). With HIT FLASH off such a palette is shown with the colours it last had (BGF_MAX frames at
    most: longer, it is the game's own picture). The title's fade to white (6,529-6,575: every palette, two or more at
    once from its start) is left alone: two or more palettes one colour at once - none is held */
+/* docs/118 (the owner's v44 videos at 60 a second: the briefing's green panels blink every frame): the game itself sets a
+   colour to one value on even frames and another on odd ones - a see-through look on a CRT (the PC machine, playL: the
+   five briefings, background palette 1 index 4, $002 / $110 frame by frame, 653-703 frames each). With STEADY BLINK on
+   such a palette is shown as the mean of its two phases while it alternates (picture frames one or two apart) */
+__attribute__((section(".rodata.sap_steady"), noinline)) static void eng_alt60(void)
+{
+    /* (by palette, the master's room being 600 bytes: a hash of each background palette for the last two pictures; a
+       palette alternating gets one of two slots that keep both its phases' values, and shows their mean) */
+    static uint32_t h1[16], h2[16], f1, f2, sh[2][2]; static uint8_t altp[16]; static int8_t sp[2] = { -1, -1 };
+    static uint16_t sv[2][2][16];
+    if (!gm_steady) return;
+    const uint32_t now = ENG_R(ENG_W6, 0x20E08);
+    const int near = now - f1 <= 2 && f1 - f2 <= 2 && now != f1;
+    for (int p = 0; p < 16; p++) {
+        uint16_t *c = eng_v.color + 16 * p; uint32_t h = 2166136261u;
+        for (int i = 1; i < 16; i++) h = (h ^ (c[i] & 0x1FF)) * 16777619u;
+        if (near && h == h2[p] && h != h1[p]) altp[p] = 6;
+        else if (h != h1[p] && h != h2[p]) altp[p] = 0;
+        else if (altp[p] && h == h1[p]) altp[p]--;
+        h2[p] = h1[p]; h1[p] = h;
+        if (!altp[p]) { for (int s = 0; s < 2; s++) if (sp[s] == p) sp[s] = -1; continue; }
+        int s = sp[0] == p ? 0 : sp[1] == p ? 1 : sp[0] < 0 ? 0 : sp[1] < 0 ? 1 : -1;
+        if (s < 0) continue;
+        if (sp[s] != p) { sp[s] = (int8_t)p; sh[s][0] = sh[s][1] = 0; }
+        const int j = sh[s][0] == h ? 0 : sh[s][1] == h ? 1 : sh[s][0] == 0 ? 0 : 1;
+        sh[s][j] = h; for (int i = 1; i < 16; i++) sv[s][j][i] = c[i] & 0x1FF;
+        if (!sh[s][j ^ 1]) continue;
+        for (int i = 1; i < 16; i++) {
+            const unsigned x = sv[s][0][i], y = sv[s][1][i];
+            const unsigned g = ((x >> 6 & 7) + (y >> 6 & 7) + 1) >> 1, r = ((x >> 3 & 7) + (y >> 3 & 7) + 1) >> 1, b = ((x & 7) + (y & 7) + 1) >> 1;
+            c[i] = (uint16_t)((c[i] & ~0x1FFu) | g << 6 | r << 3 | b);
+        }
+    }
+    f2 = f1; f1 = now;
+}
 #define BGF_MAX 64
 __attribute__((section(".rodata.sap_steady"), noinline)) static void eng_bgflash(void)
 {
@@ -1196,7 +1246,7 @@ static void eng_picture(uint32_t done)
        way: the Genesis' display off keeps its blank flag up, and the 68000's list waits for it to fall) */
     if (ENG_SPR_ON(eng_v.t.CR)) for (int i = 0; i < 256; i++) eng_v.sat[i] = ENG_R(ENG_W6, 0x20C00 + 2 * i);
     else for (int i = 0; i < 256; i++) eng_v.sat[i] = 0;
-    eng_steady_merge(); eng_noflash(); eng_bgflash(); eng_nowhite();
+    eng_steady_merge(); eng_noflash(); eng_alt60(); eng_bgflash(); eng_nowhite();
     spr_prio();
 }
 /* docs/50: the console showed blocks of the picture wrong and staying wrong (the intro's planet): a block is copied
@@ -1537,7 +1587,7 @@ static void eng_apply(void)                                   /* (eng_picture an
     eng_v.BXR = eng_stg.r[0]; eng_v.BYR = eng_stg.r[1]; eng_v.MWR = eng_stg.r[2]; eng_v.t.CR = eng_stg.r[3];
     if (ENG_SPR_ON(eng_v.t.CR)) for (int i = 0; i < 256; i++) eng_v.sat[i] = eng_stg.sat[i];
     else for (int i = 0; i < 256; i++) eng_v.sat[i] = 0;
-    eng_steady_merge(); eng_noflash(); eng_bgflash(); eng_nowhite();
+    eng_steady_merge(); eng_noflash(); eng_alt60(); eng_bgflash(); eng_nowhite();
     spr_prio();
     for (int i = 0; i < 224 * 2; i++) eng_lines[i] = eng_stg.lines[i];
     eng_scroll_bands();

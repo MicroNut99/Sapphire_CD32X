@@ -150,6 +150,15 @@ static void at_frame(void *user, long k)                       /* the frame's en
         if (getenv("PRINT_HASH")) printf("frame %ld hash %08x\n", k, sapm_hash(0));   /* (as the ares model's DRACX_HASHES) */
         if (!quiet) { printf("frame %ld md5 ", k); for (int i = 0; i < 16; i++) printf("%02x", md[i]); printf("\n"); }
         if (getenv("RUN_STATE") && atol(getenv("RUN_STATE")) == k) sapm_state_text();
+        {   /* docs/118, RAM_LOG=<file> RAM_FROM / RAM_TO: base RAM (8 KB) + CD RAM (64 KB) after each frame in [from, to);
+               BYTE_LOG=<file>: CD RAM's $A00C (the ships left) after every frame */
+            static FILE *rf, *bf; static int on = -1; static long from, to;
+            if (on < 0) { on = 1; if (getenv("RAM_LOG")) rf = fopen(getenv("RAM_LOG"), "wb");
+                          if (getenv("BYTE_LOG")) bf = fopen(getenv("BYTE_LOG"), "wb");
+                          from = getenv("RAM_FROM") ? atol(getenv("RAM_FROM")) : 0; to = getenv("RAM_TO") ? atol(getenv("RAM_TO")) : 1L << 30; }
+            if (rf && k >= from && k < to) { fwrite(sapm_base_ram(), 1, 8192, rf); fwrite(sapm_cd_ram(), 1, 65536, rf); }
+            if (bf) fputc(sapm_cd_ram()[0xA00C], bf);
+        }
         {   /* docs/116, COL_LOG=<file>: each frame's 512 colours + BXR BYR MWR CR + the map's palette counts (16 words) */
             static FILE *cf; static int on = -1;
             if (on < 0) { on = getenv("COL_LOG") != NULL; if (on) cf = fopen(getenv("COL_LOG"), "wb"); }

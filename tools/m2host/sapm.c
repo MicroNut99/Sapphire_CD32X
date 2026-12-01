@@ -224,7 +224,8 @@ start:
     started = 1;
     { static long itf = -2; if (itf == -2) itf = getenv("ITRACE") ? atol(getenv("ITRACE")) : -1;
       if (frame == itf) { static int once; if (!once) { once = 1; printf("mpr"); for (int i = 0; i < 8; i++) printf(" %02X", c->MPR[i]); printf("\n"); }
-          printf("i %04X %02X %02X %02X %02X %02X t %lld\n", pc, c->A, c->X, c->Y, c->S, c->P, (long long)t_ins); } }
+          printf("i %04X %02X %02X %02X %02X %02X t %lld op %02X %02X %02X m %02X%02X%02X%02X%02X%02X%02X%02X\n", pc, c->A, c->X, c->Y, c->S, c->P, (long long)t_ins,
+                 RD_(c, pc), RD_(c, (uint16_t)(pc + 1)), RD_(c, (uint16_t)(pc + 2)), c->MPR[0], c->MPR[1], c->MPR[2], c->MPR[3], c->MPR[4], c->MPR[5], c->MPR[6], c->MPR[7]); } }
     const uint8_t op = RD_(c, pc), k = huc_class[op];
     pc_ring[pc_next++ & 511] = pc;
     {   /* (docs/58, IFF=1: the first run of three $FF opcodes - a jump into nothing - with the 48 instructions before it) */
