@@ -57,6 +57,15 @@ void spr_draw_rng(const SprCmd *k, int n, int buf, int ya, int yb);   /* (docs/6
 #endif
 
 volatile uint32_t gTicks = 0;
+#ifdef SAP_TIMES
+/* docs/119: where the master's time goes, for the STATUS page (the watchdog's count: 4,096 clocks) - reading the picture,
+   drawing it (the cells among it), waiting for the secondary's list, waiting for the swap */
+static uint32_t tm_read, tm_draw, tm_cells, tm_wlist, tm_wswap;
+static uint32_t __attribute__((noinline)) wdt_now(void);
+#define TM(acc, stmt) do { const uint32_t tm_a = wdt_now(); stmt; acc += wdt_now() - tm_a; } while (0)
+#else
+#define TM(acc, stmt) do { stmt; } while (0)
+#endif
 #ifdef SAP_LAYPAD
 /* (docs/112, measuring only: RTX=-DSAP_LAYPAD=<bytes> moves the bss that follows - the same program at another place
    against the SH2's cache; a change's rate is the median over a few of these, not one run's) */
@@ -200,6 +209,33 @@ static int ed_cmd(uint16_t cmd)
     return ok;
 }
 #endif
+#if defined(DX_ENGINE) && defined(BG2_X32) && defined(SEC_BG) && defined(SAP_SPLIT)
+/* docs/119 (the owner: "try it anyway"): the 32X's background cells split between the two SH2s. When the master comes to
+   the cells and the secondary has its list done already (ares, stage 1: 26-47 % of pictures), the secondary draws the
+   lower lines (from SPL.y0) while the master draws the upper; the master waits for it, then marks both parts' squares.
+   The split line follows who waited. Measured in ares, stage 1: 20.8 pictures a second with it, 21.2 without - off;
+   -DSAP_SPLIT builds it */
+#define BGX_SPLIT
+typedef struct { uint32_t req, done; const uint16_t *vram; const uint16_t *lines; uint8_t *dst; uint32_t mwr, set, y0, cells; uint8_t base[16]; uint16_t sq[14]; } SplJob;
+static SplJob spl_;
+#define SPL (*(volatile SplJob *)((uintptr_t)&spl_ | 0x20000000))
+int bgx_draw(const uint16_t *vram, unsigned mwr, const uint16_t *lines, unsigned set, const uint8_t *base, uint8_t *dst, uint16_t *sq, int y0, int y1);
+static void spl_sec(void)
+{
+    static uint32_t seen;
+    const uint32_t r = SPL.req;
+    if (r == seen) return;
+    seen = r;
+    SH2_CCR = 0x11;                                           /* (the master's VRAM copy and line table: past this cache) */
+    uint8_t base[16]; uint16_t sq[14];
+    for (int i = 0; i < 16; i++) base[i] = SPL.base[i];
+    for (int i = 0; i < 14; i++) sq[i] = 0;
+    const int c = bgx_draw(SPL.vram, SPL.mwr, SPL.lines, SPL.set, base, SPL.dst, sq, (int)SPL.y0, 224);
+    for (int i = 0; i < 14; i++) SPL.sq[i] = sq[i];
+    SPL.cells = (uint32_t)c;
+    SPL.done = r;
+}
+#endif
 void secondary(void)
 {
     uint32_t seen = 0;
@@ -210,6 +246,12 @@ void secondary(void)
             if (ED_PARK) ed_slave_park();
 #ifdef GOT_SND
             { static int snd_started; if (!snd_started && SND_GO) { snd_started = 1; snd_start(); } }
+            {   /* (docs/119: INVULNERABLE's pokes while idle too - the sound interrupt masked meanwhile: it pokes as well) */
+                static uint32_t k; if (INV_SEC && ++k >= 80) { k = 0; uint32_t sr; __asm__ volatile("stc sr,%0" : "=r"(sr));
+                    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0)); snd_inv(); __asm__ volatile("ldc %0,sr" : : "r"(sr)); } }
+#endif
+#ifdef BGX_SPLIT
+            spl_sec();
 #endif
             for (int i = 0; i < 200; i++) __asm__ volatile("");
 #ifdef DX_CONDIAG
@@ -402,7 +444,7 @@ static SDTEXT void conv_frame(Rt *r)
     for (int i = 0; i < CONV_CELLS; i++) conv_cell(v + 0x4000 + 64 * ((i * 11 + (int)r->frame) & 127), conv_out);
 }
 #endif
-#if defined(PROF_LOG) || defined(SEC_TIMES) || defined(LIST_TIMES) || defined(SAP_TRACE)
+#if defined(PROF_LOG) || defined(SEC_TIMES) || defined(LIST_TIMES) || defined(SAP_TRACE) || defined(SAP_TIMES)
 /* DIAG (docs/62, make RTX=-DPROF_LOG): each PC Engine frame's time, its drawing's time, the sprite cells drawn and the
    sprites left as they were, 4 words a frame in the frame buffer's spare part (the speed test draws into one buffer
    and never swaps); copied at the end to SDRAM 0x0600B000 (over the hot code, run no more) for ares's --dump-sdram
@@ -1105,7 +1147,7 @@ static void draw_hook(V32 *v)
     if (pace_req >= 0) {
 #ifdef BG2_DRAW
         CRUMB_M(0x11);
-        pal_wait(0x11);                                       /* (on screen, its colours in: pace_vbi saw the swap) */
+        TM(tm_wswap, pal_wait(0x11));                         /* (on screen, its colours in: pace_vbi saw the swap) */
         TR(3, 0);
         CRUMB_M(0x51);
         LT_MARK(0);
@@ -1183,7 +1225,7 @@ static void draw_hook(V32 *v)
 #ifdef DX_ENGINE
         if (SEC_DONE != job) eng_prefetch();                  /* (docs/122: the next picture's reads, while the secondary works) */
 #endif
-        while (SEC_DONE != job) { CDG_SPIN(0x12); for (int i = 0; i < 64; i++) __asm__ volatile(""); }   /* (the list made; docs/116: the
+        TM(tm_wlist, while (SEC_DONE != job) { CDG_SPIN(0x12); for (int i = 0; i < 64; i++) __asm__ volatile(""); });   /* (the list made; docs/116: the
                                                      SDRAM read past the cache each 64 steps - the bus the secondary's) */
 #ifdef DX_ENGINE
         TR(4, SEC_N);
@@ -1371,7 +1413,7 @@ static void eng_main(void);                                   /* (src/eng.c, at 
 int main(void)
 {
 #ifdef DX_ENGINE
-#if defined(LIST_TIMES) || defined(SEC_TIMES) || defined(SAP_TRACE)
+#if defined(LIST_TIMES) || defined(SEC_TIMES) || defined(SAP_TRACE) || defined(SAP_TIMES)
     prof_init();                                              /* (docs/67: SEC_TIMES on the engine build too) */
 #endif
     eng_main();

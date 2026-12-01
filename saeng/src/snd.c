@@ -12,7 +12,14 @@
  * the CD unit's ADPCM, and mixes the buffer just played. Included by main.c (the DX_ENGINE build); the master only sets SND_GO.
  * With a core before step 18 the log reads as the bank's memory: the pointer never moves in a way two reads agree on
  * for long - snd_poll takes at most 511 entries a buffer, so the worst is noise; goteng_disc.sh builds this only with SND=1. */
+#ifndef SND_N
 #define SND_N 256
+#endif
+/* (docs/119: the old mixer stays the default - the packed one, SND_PACKMIX, made the secondary's handler cheaper but
+   stage 1 in ares 20.2 pictures a second against 21.3) */
+#ifndef SND_PACKMIX
+#define SND_OLDMIX
+#endif
 #define SND_CYCLE 1045                                        /* 23,011,361 / 1044 = 22,041 Hz (NTSC) */
 #define SND_MID 522
 #define SND_K 10643977u                                       /* 3,579,545 x 65,536 / 22,041: a channel's steps a sample, x its period */
@@ -24,13 +31,18 @@ typedef struct {
     uint16_t freq; uint8_t ctrl, bal, noise, widx, dirty, live;
     uint8_t wave[32];
     int16_t wl[32], wr[32];                                   /* the wave's steps at the channel's volume, left and right */
+#ifndef SND_OLDMIX
+    int32_t wlr[32];                                          /* (Sapphire docs/119: both in one word - left x 65,536 + right) */
+#endif
     int16_t nl, nr;                                           /* a noise step's size */
 } SndCh;
 static SndCh snd_ch[6];
 static uint8_t snd_sel, snd_main = 0xFF;
 static uint32_t snd_lfsr[2] = { 1, 1 }, snd_nph[2];
 static uint32_t snd_buf[2][SND_N];
+#ifdef SND_OLDMIX
 static int16_t snd_mixb[2 * SND_N];
+#endif                              /* (docs/119: the packed mix - left x 65,536 + right) */
 static int snd_cur; static uint16_t snd_rp;
 uint32_t snd_irqs, snd_writes;                                /* (for the SLOG values) */
 uint32_t snd_vol = 8;                                         /* (Sapphire docs/67: the menu's EFFECTS VOLUME, 0-8; the master writes it) */
@@ -223,8 +235,71 @@ static void snd_set(SndCh *c, int n)
     }
     if (per < 6) c->live = 0;                                 /* (above the half rate by far: nothing to hear) */
     c->step = SND_K / per;
-    for (int i = 0; i < 32; i++) { const int s = 2 * c->wave[i] - 31; c->wl[i] = (int16_t)(s * gl >> 5); c->wr[i] = (int16_t)(s * gr >> 5); }
+    for (int i = 0; i < 32; i++) { const int s = 2 * c->wave[i] - 31; c->wl[i] = (int16_t)(s * gl >> 5); c->wr[i] = (int16_t)(s * gr >> 5);
+#ifndef SND_OLDMIX
+        c->wlr[i] = (int32_t)c->wl[i] * 65536 + c->wr[i];
+#endif
+    }
 }
+/* docs/119 (the owner: faster pictures - the secondary SH2 spent 16-20 % of its time here, and the master waits for it):
+   left and right mixed in one 32-bit word (left x 65,536 + right, the right half signed: the sums stay far inside
+   16 bits), the first live channel stored instead of added to a cleared buffer, loops unrolled by four. The same sums
+   as before, sample for sample (SND_OLDMIX=1: the old mixer) */
+#ifndef SND_OLDMIX
+static void snd_mix(uint32_t *out)
+{
+    int32_t *m = (int32_t *)out; int any = 0;                /* (mixed in the buffer itself, then turned into its samples) */
+    for (int n = 0; n < 6; n++) {
+        SndCh *c = &snd_ch[n];
+        if (c->dirty) snd_set(c, n);
+        if (!c->live) continue;
+        if (n >= 4 && (c->noise & 0x80)) {
+            uint32_t l = snd_lfsr[n - 4], ph = snd_nph[n - 4]; const uint32_t st = c->step;
+            const int32_t on = (int32_t)c->nl * 65536 + c->nr, off = -on;
+            int32_t *p = m;
+            for (int i = SND_N; i; i--) {
+                ph += st;
+                for (unsigned k = ph >> 16; k; k--) l = (l >> 1) | ((l ^ (l >> 1) ^ (l >> 11) ^ (l >> 12) ^ (l >> 17)) & 1) << 17;
+                ph &= 0xFFFF;
+                const int32_t v = (l & 1) ? on : off;
+                *p = any ? *p + v : v; p++;
+            }
+            snd_lfsr[n - 4] = l; snd_nph[n - 4] = ph; any = 1;
+            continue;
+        }
+        uint32_t ph = c->ph; const uint32_t st = c->step; const int32_t *w = c->wlr;
+        int32_t *p = m;
+        if (!any) for (int i = SND_N / 4; i; i--) {
+            p[0] = w[ph >> 16 & 31]; ph += st; p[1] = w[ph >> 16 & 31]; ph += st;
+            p[2] = w[ph >> 16 & 31]; ph += st; p[3] = w[ph >> 16 & 31]; ph += st; p += 4; }
+        else for (int i = SND_N / 4; i; i--) {
+            p[0] += w[ph >> 16 & 31]; ph += st; p[1] += w[ph >> 16 & 31]; ph += st;
+            p[2] += w[ph >> 16 & 31]; ph += st; p[3] += w[ph >> 16 & 31]; ph += st; p += 4; }
+        c->ph = ph; any = 1;
+    }
+    if (ad_play) {                                            /* the ADPCM: 32,087.5 / (16 - rate) Hz, held between its samples */
+        const uint32_t st = 95405u / (16u - ad_freq);
+        uint32_t ph = ad_ph; int32_t *p = m;
+        for (int i = SND_N; i; i--) {
+            ph += st;
+            while (ph >> 16) { ph -= 0x10000; if (ad_play) ad_tick(); }
+            const int32_t v = (int32_t)ad_out * 65537;
+            *p = any ? *p + v : v; p++;
+        }
+        ad_ph = ph; any = 1;
+        if (!ad_play) ad_out = 0;
+    }
+    if (!any) { for (int i = 0; i < SND_N; i++) out[i] = (uint32_t)SND_MID << 16 | SND_MID; return; }
+    const int vol = (int)SND_VOL * 3;                         /* (x 3/32: GoT's 3/4 at the menu's 8) */
+    for (int i = 0; i < SND_N; i++) {
+        const int32_t x = m[i]; const int r0 = (int16_t)x, l0 = (x - r0) >> 16;   /* (m is out: read before written) */
+        int l = l0 * vol >> 5, r = r0 * vol >> 5;
+        if (l > 500) l = 500; else if (l < -500) l = -500;
+        if (r > 500) r = 500; else if (r < -500) r = -500;
+        out[i] = (uint32_t)(SND_MID + l) << 16 | (uint32_t)(SND_MID + r);
+    }
+}
+#else
 static void snd_mix(uint32_t *out)
 {
     int16_t *m = snd_mixb; int any = 0;
@@ -280,6 +355,33 @@ static void snd_mix(uint32_t *out)
         out[i] = (uint32_t)(SND_MID + l) << 16 | (uint32_t)(SND_MID + r);
     }
 }
+#endif
+/* docs/119, INVULNERABLE with the power-ups (the owner: "cannot pick power ups while invulnerable"). docs/118 held CD RAM
+   $A004 at 0 - the ship can't be hit, but it can't touch an item either (one flag, $2018, for both). Here instead the
+   flag the hit sets - $A006 ($FF; the player's routine reads it later, at $424C, and the ship explodes) - is cleared
+   from this interrupt (every 11.6 ms) and from the secondary's idle loop (every ~2 ms while it waits for a job), so a hit
+   is undone before the game looks at it. The PC machine, clearing it once a
+   frame only: 3 ships lost in frames 8,920-40,000 (about 40 without); a lost ship is given back (eng.c sap_tick).
+   The poke port is the master's too: PK_M / PK_S keep the two apart (each sets its own, then looks at the other's; the
+   secondary skips when the master has it) */
+static volatile uint32_t pk_m_, pk_s_, inv_sec_;
+#define PK_M (*(volatile uint32_t *)((uintptr_t)&pk_m_ | 0x20000000))
+#define PK_S (*(volatile uint32_t *)((uintptr_t)&pk_s_ | 0x20000000))
+#define INV_SEC (*(volatile uint32_t *)((uintptr_t)&inv_sec_ | 0x20000000))
+uint32_t inv_pokes, inv_skips;
+static void snd_inv(void)
+{
+    if (!INV_SEC) return;
+    PK_S = 1;
+    if (PK_M) { PK_S = 0; inv_skips++; return; }
+    volatile uint16_t *w = (volatile uint16_t *)0x22300000u;
+    (void)w[(0x43000u + (13u << 1)) >> 1];                    /* (CD RAM, its bank 5: $A000-$BFFF) */
+    (void)w[(0x4D000u + ((0x0006u >> 2) << 1)) >> 1];
+    (void)w[(0x4F000u + 0x800u + ((0x0006u & 3u) << 9)) >> 1];   /* ($A006 <- 0) */
+    for (int n = 0; n < 4000 && (w[0x40010u >> 1] & 0x40); n++) { }
+    (void)w[0x43000u >> 1];
+    PK_S = 0; inv_pokes++;
+}
 /* the secondary's DMA channel 1 interrupt (crt0.s sec_dma_irq, every interrupt masked): the buffer has been played */
 void sec_dma1_handler(void)
 {
@@ -287,6 +389,7 @@ void sec_dma1_handler(void)
     snd_cur ^= 1;
     SH2_DMA_SAR1 = (uint32_t)snd_buf[snd_cur]; SH2_DMA_TCR1 = SND_N; SH2_DMA_CHCR1 = 0x18E5;
     snd_irqs++;
+    snd_inv();
     snd_poll();
     snd_mix(snd_buf[snd_cur ^ 1]);
 }

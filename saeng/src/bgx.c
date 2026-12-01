@@ -52,8 +52,15 @@ uint32_t bgx_stat[10];                     /* pictures, cells, cells unchanged, 
 int bgx_stat_buf; uint16_t bgx_stat_dirty[14];
 static uint16_t bgx_stat_h[2][224], bgx_stat_m[2][512];   /* (by screen line; by the map's line: a ring would keep those) */
 #endif
+#ifdef SAP_SPLIT
+int bgx_draw(const uint16_t *vram, unsigned mwr, const uint16_t *lines, unsigned set, const uint8_t *base, uint8_t *dst, uint16_t *sq, int y0, int y1)
+{   /* (Sapphire docs/119: lines y0 to y1 - the secondary may draw the lower part) */
+#else
+#define y0 0
+#define y1 224
 int bgx_draw(const uint16_t *vram, unsigned mwr, const uint16_t *lines, unsigned set, const uint8_t *base, uint8_t *dst, uint16_t *sq)
-{
+{   /* (docs/119: with lines 0-224 fixed, as v45 - the bounds as arguments cost the master ~8 % of bgx_draw in ares) */
+#endif
     static const uint8_t wsh[4] = { 5, 6, 7, 7 };
     const unsigned ws = wsh[mwr >> 4 & 3], mw = 1u << ws, ymask = (mwr & 0x40 ? 512u : 256u) - 1;
     int cells = 0;
@@ -61,10 +68,10 @@ int bgx_draw(const uint16_t *vram, unsigned mwr, const uint16_t *lines, unsigned
        a library call; this ran one a cell, ~900 a picture. Built by shifting by one: no calls. On the stack: SDRAM, cached) */
     uint8_t in[16]; uint16_t bit[16];
     {   unsigned s = set, m = 1; for (int p = 0; p < 16; p++, s >>= 1, m <<= 1) { in[p] = (uint8_t)(s & 1); bit[p] = (uint16_t)m; } }
-    for (int y = 0; y < 224; ) {
+    for (int y = y0; y < y1; ) {
         const unsigned X = lines[2 * y], Y = lines[2 * y + 1] & ymask; const int r0 = (int)(Y & 7);
         int n = 1;                                            /* (the lines after it of the same row of cells, the same X) */
-        while (y + n < 224 && r0 + n < 8 && lines[2 * (y + n)] == X && (lines[2 * (y + n) + 1] & ymask) == Y + (unsigned)n) n++;
+        while (y + n < y1 && r0 + n < 8 && lines[2 * (y + n)] == X && (lines[2 * (y + n) + 1] & ymask) == Y + (unsigned)n) n++;
         const uint16_t *row = vram + ((Y >> 3) << ws);
         const int fx = (int)(X & 7); unsigned cx = (X >> 3) & (mw - 1);
         uint8_t *line = dst + y * 320 - fx;
@@ -123,6 +130,10 @@ int bgx_draw(const uint16_t *vram, unsigned mwr, const uint16_t *lines, unsigned
 #endif
     return cells;
 }
+#ifndef SAP_SPLIT
+#undef y0
+#undef y1
+#endif
 
 /* The sprites behind the background are drawn after the cells (rt_spr.c draws every sprite in the table's order), so
    where one lies over a cell its pixels are in front of the cell's. This puts the cell's pixels back, inside a box

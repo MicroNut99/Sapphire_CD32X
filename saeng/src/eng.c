@@ -99,18 +99,28 @@ static void gm_pk(uint32_t a, uint32_t write, uint32_t v)     /* (the address's 
     (void)ENG_R(ENG_W7, 0x4D000u + ((a >> 2 & 0x7FFu) << 1));
     (void)ENG_R(ENG_W7, 0x4F000u + (write ? 0x800u : 0u) + ((a & 3u) << 9) + ((v & 0xFFu) << 1));
 }
-static uint32_t gm_peek(uint32_t a) { gm_pk(a, 0, 0); for (volatile int n = 0; n < 50; n++) { } return ENG_R(ENG_W7, 0x40002) >> 8 & 0xFF; }
-static void gm_poke(uint32_t a, uint32_t v) { gm_pk(a, 1, v); }
+#if defined(GOT_SND)
+static void pk_lock(void) { PK_M = 1; while (PK_S) { } }     /* (docs/119: the secondary's INVULNERABLE pokes kept apart) */
+static void pk_unlock(void) { PK_M = 0; }
+#else
+static void pk_lock(void) { }
+static void pk_unlock(void) { }
+#endif
+static uint32_t gm_peek(uint32_t a) { pk_lock(); gm_pk(a, 0, 0); for (volatile int n = 0; n < 50; n++) { } const uint32_t r = ENG_R(ENG_W7, 0x40002) >> 8 & 0xFF; pk_unlock(); return r; }
+static void gm_poke(uint32_t a, uint32_t v) { pk_lock(); gm_pk(a, 1, v); pk_unlock(); }
 static void sp_h(uint32_t h) { (void)ENG_R(ENG_W7, 0x43000u + ((h & 15u) << 1)); }
 static void sp_cdpoke(uint32_t a, uint32_t v)                 /* CD RAM's byte a (0-0xFFFF) */
 {
+    pk_lock();
     sp_h(8u | (a >> 13 & 7u));
     gm_pk(a & 0x1FFFu, 1, v);
     for (int n = 0; n < 4000 && (ENG_R(ENG_W7, 0x40010) & 0x40); n++) { }
     sp_h(0);
+    pk_unlock();
 }
 static uint32_t sp_cdpeek(uint32_t a)
 {
+    pk_lock();
     sp_h(8u | (a >> 13 & 7u));
     (void)ENG_R(ENG_W7, 0x4D000u + ((a >> 2 & 0x7FFu) << 1));
     (void)ENG_R(ENG_W7, 0x42000u + ((a & 3u) << 1));
@@ -118,6 +128,7 @@ static uint32_t sp_cdpeek(uint32_t a)
     uint16_t w = 0;
     for (int n = 0; n < 4000; n++) { w = ENG_R(ENG_W7, 0x40010); if (w & 0x80) break; }
     sp_h(0);
+    pk_unlock();
     return w >> 8 & 0xFF;
 }
 #define SP_CREDITS_AT 0x06BDu                                 /* (base RAM: the credits left - 4 at the title, 3 once a game
@@ -342,6 +353,13 @@ static void gm_stats(uint32_t f)
         gm_stv.more = *(volatile uint32_t *)((uintptr_t)&got_more_n | 0x20000000);
 #endif
         { const uint32_t r = eng_fixn + eng_rd2; gm_stv.fix = eng_mix * 10000u + (r > 9999u ? 9999u : r); }   /* (docs/75) */ gm_stv.over = *(volatile uint32_t *)((uintptr_t)&bg2_over | 0x20000000);
+#ifdef SAP_TIMES
+        {   static uint32_t w0; const uint32_t w = wdt_now(), all = w - w0; w0 = w;
+            if (all) { gm_stv.tread = (uint8_t)(tm_read * 100u / all); gm_stv.tdraw = (uint8_t)(tm_draw * 100u / all);
+                gm_stv.tcells = (uint8_t)(tm_cells * 100u / all); gm_stv.twlist = (uint8_t)(tm_wlist * 100u / all);
+                gm_stv.twswap = (uint8_t)(tm_wswap * 100u / all); }
+            tm_read = tm_draw = tm_cells = tm_wlist = tm_wswap = 0; }
+#endif
         t0 = now; f0 = f; n = 0; worst = 0; most = 0;
     }
 }
@@ -449,18 +467,22 @@ static uint8_t sap_stage_seen = 0xFF;                         /* (the stage whos
 static void sap_tick(uint32_t f)
 {
     const unsigned cr = eng_v.t.CR & 0xFF;
-    {   /* docs/118, INVULNERABLE (the owner: "add invulnerability to the options menu"). Found on the PC machine (recording
-           playL, every instruction of the frames 9,093-9,095, a ship lost): each frame the game works out whether the ship can
-           be hit ($2018 per player, code at $688D) from CD RAM $A000 and $A004 - $A004 is $FF while the ship plays and 0 while
-           it explodes; with it 0 the two hit tests ($6BC8 enemies, $6F41 their shots) pass the ship over. Held at 0 every 10
-           frames from the stage's start: no ship lost in frames 8,920-20,000 (ten without it), the ship drawn and moving every
-           frame. Put back to $FF when the option is turned off in a stage. (Tried first, wrong: $A052, the 88 frames after a
-           ship comes back - holding it changed nothing.) f is a picture's frame, so the writes go by frame distance */
-        static uint32_t inv_f; static uint8_t inv_was;
+    {   /* docs/118-119, INVULNERABLE: the hits undone by the secondary (snd.c snd_inv) while a stage is on; a ship lost all
+           the same (a hit and its look closer together than the pokes) is given back. (docs/118's way - $A004 held at 0 -
+           kept the power-ups from being picked: SAP_INV_A004=1 builds it) */
+        static uint8_t inv_keep;
         const int st = (cr == 0x8C || cr == 0xCC) && sap_lives >= 1 && sap_lives <= 9;
+#ifdef SAP_INV_A004
+        static uint32_t inv_f; static uint8_t inv_was;
         if (gm_inv && st && f - inv_f >= 10) { sp_cdpoke(SP_SAFE_AT, 0); inv_f = f; }
         if (!gm_inv && inv_was && st) sp_cdpoke(SP_SAFE_AT, 0xFF);
         inv_was = gm_inv;
+#elif defined(GOT_SND)
+        INV_SEC = gm_inv && st;
+#endif
+        if (!gm_inv || !st) inv_keep = 0;
+        else if (sap_lives > inv_keep) inv_keep = sap_lives;
+        else if (sap_lives < inv_keep && (f & 15) == 0) { sp_cdpoke(SP_LIVES_AT, inv_keep); sap_lives = inv_keep; }
     }
     if (f % 30 == 0) {
         sap_lives = (uint8_t)sp_cdpeek(SP_LIVES_AT);
@@ -1307,6 +1329,10 @@ static uint32_t eng_vs_sent;
    changed - the sprites over them are drawn again, on top. */
 static uint16_t bgx_sq[2][14];
 uint32_t bgx_cells;                                           /* (the cells of the last picture: for the log) */
+uint32_t split_used;                                          /* (docs/119: pictures whose cells the two SH2s shared) */
+#ifdef SAP_SPLITSTAT
+uint32_t split_n, split_idle, split_cells;                    /* (docs/119: is the secondary free when the cells start?) */
+#endif
 void spr_under(const V32 *v, int buf, const SprBuf *b, uint16_t *dirty)
 {
     uint16_t *sq = bgx_sq[buf & 1];
@@ -1326,8 +1352,26 @@ void spr_under(const V32 *v, int buf, const SprBuf *b, uint16_t *dirty)
 #ifdef SAP_TRACE
     { extern void sap_trace(uint32_t, uint32_t); sap_trace(12, 0); }
 #endif
+#ifdef SAP_SPLITSTAT
+    { extern uint32_t split_n, split_idle, split_cells; split_n++; if (SEC_DONE == SEC_JOB) { split_idle++; } }
+#endif
     if (!bgx_set || !(v->t.CR & 0x80)) { bgx_cells = 0; return; }
-    bgx_cells = (uint32_t)bgx_draw(v->vram, v->MWR, eng_lines, bgx_set, bgx_base, b->ovl, sq);
+#ifdef BGX_SPLIT
+    if (SEC_DONE == SEC_JOB) {                                /* (docs/119: the secondary free - it draws the lower part) */
+        static uint32_t n; static int mid = 112;
+        SPL.vram = v->vram; SPL.lines = eng_lines; SPL.dst = b->ovl; SPL.mwr = v->MWR; SPL.set = bgx_set; SPL.y0 = (uint32_t)mid;
+        for (int i = 0; i < 16; i++) SPL.base[i] = bgx_base[i];
+        SPL.req = ++n;
+        bgx_cells = (uint32_t)bgx_draw(v->vram, v->MWR, eng_lines, bgx_set, bgx_base, b->ovl, sq, 0, mid);
+        int waited = 0, k = 0;
+        while (SPL.done != n && k < 3000000) { waited = 1; k++; }
+        if (SPL.done != n) bgx_cells += (uint32_t)bgx_draw(v->vram, v->MWR, eng_lines, bgx_set, bgx_base, b->ovl, sq, mid, 224);
+        else { for (int r = 0; r < 14; r++) sq[r] |= SPL.sq[r]; bgx_cells += SPL.cells; }
+        mid += waited ? 8 : -8; if (mid < 48) mid = 48; else if (mid > 200) mid = 200;
+        split_used++;
+    } else
+#endif
+    TM(tm_cells, bgx_cells = (uint32_t)bgx_draw(v->vram, v->MWR, eng_lines, bgx_set, bgx_base, b->ovl, sq));
 #ifdef SAP_TRACE
     { extern void sap_trace(uint32_t, uint32_t); sap_trace(13, bgx_cells); }
 #endif
@@ -1964,7 +2008,7 @@ static void eng_main(void)
         CDG_WHERE = 4;
 #endif
         CRUMB_M(4);
-        PF(3, if (stg) eng_apply(); else {
+        TM(tm_read, PF(3, if (stg) eng_apply(); else {
             /* docs/76: the picture's VRAM is read while the game goes on. Read, then look at the stamps again: one that
                moved means the game wrote meanwhile (the map half of one pose, half of the next) - the changed blocks are
                read again, with the frame that is whole by then, up to four times */
@@ -2012,7 +2056,7 @@ static void eng_main(void)
                 g = ENG_R(ENG_W6, 0x20E08); eng_last = g;
             }
 #endif
-            eng_scroll(); } eng_verify());
+            eng_scroll(); } eng_verify()));
 #ifdef SAP_TRACE
         { extern void sap_trace(uint32_t, uint32_t); sap_trace(2, eng_last); }
 #endif
@@ -2023,7 +2067,7 @@ static void eng_main(void)
         CDG_WHERE = 5;
 #endif
         CRUMB_M(5);
-        PF(4, draw_hook(&eng_v));
+        TM(tm_draw, PF(4, draw_hook(&eng_v)));
 #ifdef DX_PROF
         pf_pics++;
 #endif

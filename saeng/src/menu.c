@@ -55,7 +55,7 @@ enum { GM_RESUME, GM_STAGE, GM_LIVES, GM_INF, GM_INFCR, GM_INV, GM_AUTO,
    background's palettes and cells on the 32X now, the most cells in a picture, the palettes gone there and back
    and (docs/61, LATE) the pictures in which the master read the palettes before the secondary had chosen;
    the long lists (BG2_MORE); the blocks eng_verify read again; the list words the plane had no room for (bg2_over) */
-static struct { uint16_t pps10, worst, fps, xpal, xcells, xmost; uint32_t moves, more, fix, over, early; } gm_stv;
+static struct { uint16_t pps10, worst, fps, xpal, xcells, xmost; uint32_t moves, more, fix, over, early; uint8_t tread, tdraw, tcells, twlist, twswap; } gm_stv;
 #ifndef GOT_VER
 #define GOT_VER 2                                             /* (Sapphire's engine program: v1 docs/67's first, v2 its second) */
 #endif
@@ -65,7 +65,10 @@ static uint8_t gm_open, gm_sel, gm_page, gm_wipe_n, gm_pal, gm_autofire, gm_stag
 #endif
 static uint8_t gm_inv = SAP_INV0;                             /* (docs/118: INVULNERABLE) */
 static uint8_t gm_inf, gm_lives_on, gm_fx = 8, gm_mus = 8;    /* (Sapphire: infinite lives; the menu set the lives; the effects' and the music's levels 0-8) */
-static uint8_t gm_col;                                        /* (docs/68, COLOURS: 0 AUTO - the 32X draws a background palette the Genesis has
+#ifndef SAP_COL0
+#define SAP_COL0 0
+#endif
+static uint8_t gm_col = SAP_COL0;                                      /* (docs/68, COLOURS: 0 AUTO - the 32X draws a background palette the Genesis has
                                                                  no room for while those it draws hold 256 entries of the map at most;
                                                                  1 EXACT - any it has room for; 2 FAST - none, the nearest colours) */
 static const char *const gm_coln[3] = { "COLOURS         < AUTO >", "COLOURS         < EXACT >", "COLOURS         < FAST >" };
@@ -136,12 +139,20 @@ static void gm_status(void)
     { char t[32] = "  MOVES        LATE        "; gm_num(t + 8, gm_stv.moves, 6); gm_num(t + 20, gm_stv.early, 7); gm_text(40, 132, t, GM_TXT); }
     { char t[32] = "LONG LISTS                 "; gm_num(t + 19, gm_stv.more, 8); gm_text(40, 152, t, GM_TXT); }
     { char t[32] = "BLOCKS READ AGAIN          "; gm_num(t + 19, gm_stv.fix, 8); gm_text(40, 166, t, GM_TXT); }
+#ifdef SAP_TIMES
+    {   /* (docs/119: the master's time in %: reading the picture, drawing it (the 32X's cells among it), waiting for the
+           secondary's list, waiting for the swap) */
+        char t[32] = "READ    DRAW    CELLS      "; gm_num(t + 5, gm_stv.tread, 2); gm_num(t + 13, gm_stv.tdraw, 2); gm_num(t + 22, gm_stv.tcells, 2); gm_text(40, 180, t, GM_TXT); }
+#else
     { char t[32] = "LIST WORDS LEFT OUT        "; gm_num(t + 19, gm_stv.over, 8); gm_text(40, 180, t, GM_TXT); }
+#endif
     {   char t[32] = "SD SAVES      TAKEN    BAD   "; gm_num(t + 19, gm_sv_ok, 3); gm_num(t + 26, gm_sv_bad, 3);   /* (docs/67) */
         const char *w = !gm_sv_bank ? "NONE" : gm_sv_state == 1 ? "READ" : gm_sv_state == 2 ? "NEW " : gm_sv_state == 3 ? "BAD " : "?   ";
         for (int i = 0; i < 4; i++) t[9 + i] = w[i];
         gm_text(40, 192, t, GM_TXT); }
-#ifdef SAP_ADPCM
+#ifdef SAP_TIMES
+    {   char t[32] = "WAIT  LIST      SWAP         "; gm_num(t + 11, gm_stv.twlist, 2); gm_num(t + 21, gm_stv.twswap, 2); gm_text(40, 202, t, GM_TXT); }
+#elif defined(SAP_ADPCM)
     {   char t[32] = "ADPCM LOADS     PAGES        "; gm_num(t + 12, ADS.loads, 3); gm_num(t + 22, eng_ad_copies, 6); gm_text(40, 202, t, GM_TXT); }   /* (docs/67) */
 #endif
     gm_mid(214, "B: BACK", GM_DIM);

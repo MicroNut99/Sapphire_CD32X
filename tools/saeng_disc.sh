@@ -297,6 +297,7 @@ cd "$B"
 [ "${EVENPACE:-0}" = 1 ] && RTX="${RTX:+$RTX }-DSAP_PACE"
 VER=${VER:-$(cat "$REPO/tools/VERSION")}   # (docs/72: the kit's version - on the menu's title and STATUS; tools/VERSION, one more a kit)
 RTX="${RTX:+$RTX }-DDX_CRUMBS -DGOT_PACKED -DSAP_CDFADE -DSPR_YLIM -DGOT_VER=$VER"
+[ "${TIMES:-1}" = 1 ] && RTX="$RTX -DSAP_TIMES"   # (docs/119: STATUS shows the master's time - reading, drawing, cells, waiting; TIMES=0 without)
 # docs/79 (the owner, 16 Nov: "You can control of the stack now"; in the build's copy only, VSWRAP=0 without; with docs/80's VSTOP it cures the jump): VSPLIT's
 # hint_vs puts the top entry's V back at the H interrupt of line 224. When that interrupt is taken after the next
 # picture's first lines began (the vertical blank's work at level 6 ran past the blank), the top was never put back:
