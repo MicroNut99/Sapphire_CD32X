@@ -246,9 +246,8 @@ void secondary(void)
             if (ED_PARK) ed_slave_park();
 #ifdef GOT_SND
             { static int snd_started; if (!snd_started && SND_GO) { snd_started = 1; snd_start(); } }
-            {   /* (docs/119: INVULNERABLE's pokes while idle too - the sound interrupt masked meanwhile: it pokes as well) */
-                static uint32_t k; if (INV_SEC && ++k >= 80) { k = 0; uint32_t sr; __asm__ volatile("stc sr,%0" : "=r"(sr));
-                    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0)); snd_inv(); __asm__ volatile("ldc %0,sr" : : "r"(sr)); } }
+            /* (docs/121: no INVULNERABLE pokes while idle any more - v46/v47 made thousands a second there, and each one held
+               the game on the console; the sound interrupt's, 86 a second, are enough with the ships given back) */
 #endif
 #ifdef BGX_SPLIT
             spl_sec();

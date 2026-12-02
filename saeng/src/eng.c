@@ -465,6 +465,7 @@ static uint32_t sap_demo_lba;
 static uint32_t sap_brief_lba;
 static const uint32_t sap_st_lba[5] = { 11339, 29473, 47670, 65804, 83973 };   /* (the stages' tracks' starts, AUDIO_LOG) */
 static uint8_t sap_stage_seen = 0xFF;                         /* (the stage whose block the game read last, less one) */
+static int eng_hud(void);
 static void sap_tick(uint32_t f)
 {
     const unsigned cr = eng_v.t.CR & 0xFF;
@@ -472,7 +473,10 @@ static void sap_tick(uint32_t f)
            the same (a hit and its look closer together than the pokes) is given back. (docs/118's way - $A004 held at 0 -
            kept the power-ups from being picked: SAP_INV_A004=1 builds it) */
         static uint8_t inv_keep;
-        const int st = (cr == 0x8C || cr == 0xCC) && sap_lives >= 1 && sap_lives <= 9;
+        /* (docs/121: and the score bar's split on - v46/v47 took the System Card, the intro and the briefings for a stage
+           too: CD RAM keeps the last game's ships through a reset, and CR $8C is common. The pokes there held the game:
+           the console's DIAGNOSTICS showed the game's frames at 42-46 a second from the System Card on, 13 in a briefing) */
+        const int st = (cr == 0x8C || cr == 0xCC) && sap_lives >= 1 && sap_lives <= 9 && eng_hud();
 #ifdef SAP_INV_A004
         static uint32_t inv_f; static uint8_t inv_was;
         if (gm_inv && st && f - inv_f >= 10) { sp_cdpoke(SP_SAFE_AT, 0); inv_f = f; }
@@ -1322,6 +1326,11 @@ __attribute__((section(".rodata.sap_steady"), noinline)) static void eng_verify(
 static uint16_t eng_lines[224 * 2];
 static uint32_t eng_vs[16]; static int eng_nvs = -1;          /* (the bands as sent: line << 20 | V A << 10 | V B) */
 static uint32_t eng_vw[16]; static int eng_vwn;               /* (docs/67: the bands this picture wants: eng_bands_send) */
+static int eng_hud(void)                                      /* (docs/121: a split at line 184 or below - a stage's score bar) */
+{
+    for (int i = 0; i < eng_vwn; i++) if ((eng_vw[i] >> 20) >= 184u) return 1;
+    return 0;
+}
 static uint32_t eng_vs_sent;
 #ifdef BG2_X32
 /* docs/60: under the sprites (rt_spr.c's SPR_UNDER, between its clearing and its drawing) - the cells of the
