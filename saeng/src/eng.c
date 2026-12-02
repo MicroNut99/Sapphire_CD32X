@@ -221,7 +221,7 @@ static void sv_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] =
 static uint32_t sv_get32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static void sv_data(uint8_t *d)
 {
-    d[0] = SV_VER; d[1] = gm_lives; d[2] = gm_lives_on; d[3] = gm_inf; d[4] = (uint8_t)(gm_autofire | gm_infcr << 1 | (gm_steady ^ 1) << 2 | gm_inv << 3);   /* (docs/91: bit 2 = STEADY BLINK off: older saves keep it on) */   /* (docs/86: INFINITE CREDIT in bit 1) */
+    d[0] = SV_VER; d[1] = gm_lives; d[2] = gm_lives_on; d[3] = gm_inf; d[4] = (uint8_t)(gm_autofire | gm_infcr << 1 | (gm_steady ^ 1) << 2 | gm_inv << 3 | gm_diag << 4);   /* (docs/91: bit 2 = STEADY BLINK off: older saves keep it on) */   /* (docs/86: INFINITE CREDIT in bit 1) */
 #ifdef SAP_CDFADE
     d[5] = gm_mus;
 #else
@@ -260,7 +260,7 @@ static void sv_load(void)                                     /* at the start: t
     const uint32_t h = sv_get32(r + 8);
     if (sv_get32(r + 4) != SV_LEN || sv_get32(r + 12) != ~h || sv_fnv(d, SV_LEN) != h || d[0] != SV_VER) { gm_sv_state = 3; return; }
     if (d[1] >= 1 && d[1] <= 9) gm_lives = d[1];
-    gm_lives_on = d[2] != 0; gm_inf = d[3] != 0; gm_autofire = d[4] & 1; gm_infcr = d[4] >> 1 & 1; gm_steady = !(d[4] >> 2 & 1); gm_inv = d[4] >> 3 & 1;
+    gm_lives_on = d[2] != 0; gm_inf = d[3] != 0; gm_autofire = d[4] & 1; gm_infcr = d[4] >> 1 & 1; gm_steady = !(d[4] >> 2 & 1); gm_inv = d[4] >> 3 & 1; gm_diag = d[4] >> 4 & 1;
 #ifdef SAP_CDFADE
     if (d[5] <= 8) gm_mus = d[5];
 #endif
@@ -343,7 +343,7 @@ static void gm_stats(uint32_t f)
     if (bgx_cells > most) most = (uint16_t)bgx_cells;
     gm_stv.xcells = (uint16_t)bgx_cells; { int k = 0; for (int p = 0; p < 16; p++) k += bgx_set >> p & 1; gm_stv.xpal = (uint16_t)k; }
 #endif
-    if (now - t0 >= 240) {
+    if (now - t0 >= (gm_diag ? 60u : 240u)) {              /* (docs/120: each second while DIAGNOSTICS shows them) */
         gm_stv.pps10 = (uint16_t)((uint32_t)n * 600u / (now - t0)); gm_stv.worst = worst;
         gm_stv.fps = (uint16_t)(((f - f0) & 0xFFFFu) * 60u / (now - t0)); gm_stv.xmost = most;
 #ifdef BG2_X32
@@ -395,6 +395,7 @@ static uint32_t gm_pad(uint16_t p, uint32_t b, uint32_t f)
             if (gm_sel == GM_INF && (dir || ok)) { gm_inf ^= 1; if (gm_inf) gm_lives_on = 1; }
             if (gm_sel == GM_INFCR && (dir || ok)) gm_infcr ^= 1;   /* (docs/86) */
             if (gm_sel == GM_INV && (dir || ok)) gm_inv ^= 1;   /* (docs/118) */
+            if (gm_sel == GM_DIAG && (dir || ok)) gm_diag ^= 1;   /* (docs/120) */
             if (gm_sel == GM_AUTO && (dir || ok)) gm_autofire ^= 1;
 #ifdef GOT_SND
             if (gm_sel == GM_FX && dir) { const int v = gm_fx + dir; gm_fx = (uint8_t)(v < 0 ? 0 : v > 8 ? 8 : v); SND_VOL = gm_fx; }

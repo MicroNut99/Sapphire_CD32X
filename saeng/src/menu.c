@@ -48,7 +48,7 @@ enum { GM_RESUME, GM_STAGE, GM_LIVES, GM_INF, GM_INFCR, GM_INV, GM_AUTO,
        GM_SUB,
 #endif
        GM_FLASH, GM_STEADY,
-       GM_STATUS, GM_CREDITS, GM_N };
+       GM_DIAG, GM_STATUS, GM_CREDITS, GM_N };
 /* docs/60: STATUS - what the USB log told, on the screen (the owner has no USB link any more: a photograph of this
    page is the console's report). The play before the menu opened, measured by eng.c gm_stats over 4 s at a time:
    the pictures a second (tenths), the slowest picture (60ths of a second), the engine's frames a second; the
@@ -64,6 +64,10 @@ static uint8_t gm_open, gm_sel, gm_page, gm_wipe_n, gm_pal, gm_autofire, gm_stag
 #define SAP_INV0 0                                            /* (a test build: -DSAP_INV0=1 starts with it on) */
 #endif
 static uint8_t gm_inv = SAP_INV0;                             /* (docs/118: INVULNERABLE) */
+#ifndef SAP_DIAG0
+#define SAP_DIAG0 0                                           /* (a test build: -DSAP_DIAG0=1 starts with it on) */
+#endif
+static uint8_t gm_diag = SAP_DIAG0;                           /* (docs/120: DIAGNOSTICS - the rates on the game's picture) */
 static uint8_t gm_inf, gm_lives_on, gm_fx = 8, gm_mus = 8;    /* (Sapphire: infinite lives; the menu set the lives; the effects' and the music's levels 0-8) */
 #ifndef SAP_COL0
 #define SAP_COL0 0
@@ -169,7 +173,7 @@ static void gm_draw(void)                                     /* the menu, whole
     { char t[24] = "SAPPHIRE CD32X  V   "; gm_num(t + 17, GOT_VER, 2); gm_mid(14, t, GM_TXT); }   /* (docs/72: the kit's number, tools/VERSION) */
     gm_mid(24, "OPTIONS", GM_DIM);
     for (int i = 0; i < GM_N; i++) {
-        const uint8_t c = i == gm_sel ? GM_HI : GM_TXT; const int y = 32 + (17 * i) / 2;   /* (docs/118: fifteen, 8.5; docs/91: fourteen, 9) */   /* (docs/68: ten items 12 lines apart; docs/86: thirteen, 10 - the high score no longer over STATUS) */
+        const uint8_t c = i == gm_sel ? GM_HI : GM_TXT; const int y = 32 + 8 * i;   /* (docs/120: sixteen, 8; docs/118: fifteen, 8.5; docs/91: fourteen, 9) */   /* (docs/68: ten items 12 lines apart; docs/86: thirteen, 10 - the high score no longer over STATUS) */
         gm_text(48, y, i == gm_sel ? ">" : " ", c);
         if (i == GM_RESUME) gm_text(64, y, "RESUME", c);
         else if (i == GM_STAGE) { char t[24] = "STAGE SELECT    < 1 >"; t[18] = (char)('0' + gm_stage); gm_text(64, y, t, c); }
@@ -190,6 +194,7 @@ static void gm_draw(void)                                     /* the menu, whole
 #endif
         else if (i == GM_FLASH) gm_text(64, y, gm_flash ? "HIT FLASH       < ON >" : "HIT FLASH       < OFF >", c);
         else if (i == GM_STEADY) gm_text(64, y, gm_steady ? "STEADY BLINK    < ON >" : "STEADY BLINK    < OFF >", c);
+        else if (i == GM_DIAG) gm_text(64, y, gm_diag ? "DIAGNOSTICS     < ON >" : "DIAGNOSTICS     < OFF >", c);
         else if (i == GM_STATUS) gm_text(64, y, "STATUS", c);
         else gm_text(64, y, "CREDITS", c);
     }
@@ -204,6 +209,7 @@ static void gm_draw(void)                                     /* the menu, whole
     else if (gm_sel == GM_INFCR) gm_mid(184, "THE CREDITS KEPT AT 9", GM_DIM);
     else if (gm_sel == GM_INV) gm_mid(184, "NOTHING HITS THE SHIP IN A STAGE", GM_DIM);
     else if (gm_sel == GM_AUTO) gm_mid(184, "HOLD I: THE SHIP FIRES ON", GM_DIM);
+    else if (gm_sel == GM_DIAG) gm_mid(184, "THE RATES AT THE TOP, WHILE PLAYING", GM_DIM);
     else if (gm_sel == GM_STATUS) gm_mid(184, "A: HOW THE CONSOLE RUNS IT", GM_DIM);
     else if (gm_sel == GM_STEADY) gm_mid(184, "ON: NO SLOW FLICKER, FEWER PICTURES", GM_DIM);
 #ifdef BG2_X32
@@ -228,6 +234,23 @@ static void gm_subs(void)                                     /* (the owner, of 
 {
     if (gm_sub1) gm_text_on(gm_sub2 ? gm_sub_y : gm_sub_y + 6, gm_sub1);
     if (gm_sub2) gm_text_on(gm_sub_y + 12, gm_sub2);
+}
+/* docs/120 (the owner: "put the diags on the screen ... toggled in the options"): DIAGNOSTICS on - two lines at the
+   picture's top left, over the game, drawn into every picture after everything else, new values every second (eng.c
+   gm_stats): pictures a second, the game's frames a second, the slowest picture (in 60ths); with SAP_TIMES the master
+   SH2's time in % - RD reading the game's picture, DR drawing it, CL the 32X's cells (part of DR), WL waiting for the
+   secondary's list, SW waiting for the swap. Turning it off: the menu's close wipes both buffers */
+static void gm_diag_draw(void)
+{
+    static uint8_t col; if (!col) { col = 1; gm_pal = 1; }    /* (the box's colours, as the menu's: once) */
+    /* (no box filled: each letter's square carries its own background - half the writes) */
+    {   char t[32] = "PIC   .  FPS    SLOW    "; gm_num(t + 3, gm_stv.pps10 / 10, 3); t[7] = (char)('0' + gm_stv.pps10 % 10);
+        gm_num(t + 12, gm_stv.fps, 3); gm_num(t + 20, gm_stv.worst, 3); t[23] = 0; gm_text(36, 1, t, GM_TXT); }
+#ifdef SAP_TIMES
+    {   char t[32] = "RD    DR    CL    WL    SW    ";
+        gm_num(t + 2, gm_stv.tread, 3); gm_num(t + 8, gm_stv.tdraw, 3); gm_num(t + 14, gm_stv.tcells, 3);
+        gm_num(t + 20, gm_stv.twlist, 3); gm_num(t + 26, gm_stv.twswap, 3); t[29] = 0; gm_text(36, 9, t, GM_HI); }
+#endif
 }
 static void gm_note(void)                                     /* (the stage select at work: a line over the game's picture) */
 {
