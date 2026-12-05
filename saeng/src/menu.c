@@ -55,7 +55,7 @@ enum { GM_RESUME, GM_STAGE, GM_LIVES, GM_INF, GM_INFCR, GM_INV, GM_AUTO,
    background's palettes and cells on the 32X now, the most cells in a picture, the palettes gone there and back
    and (docs/61, LATE) the pictures in which the master read the palettes before the secondary had chosen;
    the long lists (BG2_MORE); the blocks eng_verify read again; the list words the plane had no room for (bg2_over) */
-static struct { uint16_t pps10, worst, fps, xpal, xcells, xmost; uint32_t moves, more, fix, over, early; uint8_t tread, tdraw, tcells, twlist, twswap; } gm_stv;
+static struct { uint16_t pps10, worst, fps, xpal, xcells, xmost; uint32_t moves, more, fix, over, early; uint8_t tread, tdraw, tcells, twlist, twswap, tclr, tspr, tprew, tsec; } gm_stv;
 #ifndef GOT_VER
 #define GOT_VER 2                                             /* (Sapphire's engine program: v1 docs/67's first, v2 its second) */
 #endif
@@ -87,7 +87,10 @@ static uint8_t gm_in_stage;                                   /* (as the menu op
    the work folder's subs_en.txt) */
 static uint8_t gm_infcr;                                      /* (docs/86, INFINITE CREDIT: base RAM $06BD kept at 9) */
 static uint8_t gm_flash;                                      /* (docs/78, HIT FLASH: off - a hit sprite keeps its colours) */
-static uint8_t gm_steady = 1;                                 /* (docs/91, STEADY BLINK: on - pictures of even frames only) */
+#ifndef SAP_STEADY0
+#define SAP_STEADY0 1
+#endif
+static uint8_t gm_steady = SAP_STEADY0;                                 /* (docs/91, STEADY BLINK: on - pictures of even frames only) */
 static uint8_t gm_sub_on = 1; static const char *gm_sub1, *gm_sub2;
 static const char *gm_msg;                                    /* (a line under the items: why not, what is going on) */
 static void gm_fill(int x0, int y0, int x1, int y1, uint8_t c)   /* (x0, x1 even) */
@@ -240,16 +243,31 @@ static void gm_subs(void)                                     /* (the owner, of 
    gm_stats): pictures a second, the game's frames a second, the slowest picture (in 60ths); with SAP_TIMES the master
    SH2's time in % - RD reading the game's picture, DR drawing it, CL the 32X's cells (part of DR), WL waiting for the
    secondary's list, SW waiting for the swap. Turning it off: the menu's close wipes both buffers */
+static uint8_t gm_diag_new;                                   /* (eng.c gm_stats: new values) */
 static void gm_diag_draw(void)
 {
-    static uint8_t col; if (!col) { col = 1; gm_pal = 1; }    /* (the box's colours, as the menu's: once) */
-    /* (no box filled: each letter's square carries its own background - half the writes) */
-    {   char t[32] = "PIC   .  FPS    SLOW    "; gm_num(t + 3, gm_stv.pps10 / 10, 3); t[7] = (char)('0' + gm_stv.pps10 % 10);
+    static uint8_t col, burst, heal; if (!col) { col = 1; gm_pal = 1; }    /* (the box's colours, as the menu's: once) */
+    /* (no box filled: each letter's square carries its own background - half the writes. docs/123: three lines' letters
+       are 2,650 word writes to the frame buffer, 3-4 ms of every picture in ares (the intro 40 pictures a second -> 30,
+       stage 1 22.9 -> 16.9): v47-v49's two lines cost the console too, and held the game where it reads its disc. Now
+       one line a picture: the six pictures after new values (each line into both buffers), then one every other
+       picture - a sprite's box or a cell cleared over a line leaves a hole until its turn. (Tried: at the bottom, over
+       the score bar - holes there too, and the score hidden) */
+    int line;
+    if (gm_diag_new) { gm_diag_new = 0; burst = 6; }
+    if (burst) { line = (6 - burst) >> 1; burst--; }
+    else { heal++; if (heal & 1) return; line = (heal >> 1) % 3; }
+    if (line == 0) {   char t[32] = "PIC   .  FPS    SLOW    "; gm_num(t + 3, gm_stv.pps10 / 10, 3); t[7] = (char)('0' + gm_stv.pps10 % 10);
         gm_num(t + 12, gm_stv.fps, 3); gm_num(t + 20, gm_stv.worst, 3); t[23] = 0; gm_text(36, 1, t, GM_TXT); }
 #ifdef SAP_TIMES
-    {   char t[32] = "RD    DR    CL    WL    SW    ";
+    else if (line == 1) {   char t[32] = "RD    DR    CL    WL    SW    ";
         gm_num(t + 2, gm_stv.tread, 3); gm_num(t + 8, gm_stv.tdraw, 3); gm_num(t + 14, gm_stv.tcells, 3);
         gm_num(t + 20, gm_stv.twlist, 3); gm_num(t + 26, gm_stv.twswap, 3); t[29] = 0; gm_text(36, 9, t, GM_HI); }
+    else {   /* (docs/123: within DR - CR the old boxes cleared, SP the sprites drawn, PW their cells converted ahead; S2 the
+           secondary SH2's busy time in % of the second) */
+        char t[32] = "CR    SP    PW    S2    ";
+        gm_num(t + 2, gm_stv.tclr, 3); gm_num(t + 8, gm_stv.tspr, 3); gm_num(t + 14, gm_stv.tprew, 3); gm_num(t + 20, gm_stv.tsec, 3);
+        t[23] = 0; gm_text(36, 17, t, GM_TXT); }
 #endif
 }
 static void gm_note(void)                                     /* (the stage select at work: a line over the game's picture) */

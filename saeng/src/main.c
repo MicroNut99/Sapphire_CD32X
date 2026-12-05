@@ -60,7 +60,15 @@ volatile uint32_t gTicks = 0;
 #ifdef SAP_TIMES
 /* docs/119: where the master's time goes, for the STATUS page (the watchdog's count: 4,096 clocks) - reading the picture,
    drawing it (the cells among it), waiting for the secondary's list, waiting for the swap */
-static uint32_t tm_read, tm_draw, tm_cells, tm_wlist, tm_wswap;
+static uint32_t tm_read, tm_draw, tm_cells, tm_wlist, tm_wswap, tm_prew;
+/* (docs/123, DIAGNOSTICS' third line: the sprite drawing's own sums (tools/sap_spr.patch, docs/67: [2] the old boxes
+   cleared, [15] the sprites drawn) and the secondary's busy time, in blanks - its own count, coarse, right on the average) */
+#ifndef SEC_TIMES
+extern uint16_t rt_cdpos[512];                                /* (the recompiled game's disc table: 1 KB the engine build never touches - the bss is full) */
+#define sec_t ((uint32_t *)(((uintptr_t)rt_cdpos + 3) & ~(uintptr_t)3))
+#endif
+static volatile uint32_t sec_busy_;
+#define SEC_BUSY (*(volatile uint32_t *)((uintptr_t)&sec_busy_ | 0x20000000))
 static uint32_t __attribute__((noinline)) wdt_now(void);
 #define TM(acc, stmt) do { const uint32_t tm_a = wdt_now(); stmt; acc += wdt_now() - tm_a; } while (0)
 #else
@@ -277,13 +285,33 @@ void secondary(void)
 #ifdef SEC_BG
 #ifdef SEC_EARLY
         TR(10, j);
+#ifdef SAP_TIMES
+        const uint32_t sb0_ = *(volatile uint32_t *)((uintptr_t)&gTicks | 0x20000000);
+#endif
+#ifdef SEC_TIMES
+        /* (docs/123: [22] its list made, [23] the wait for the frame buffer, the copy and the list's rest - in blanks, 60 a
+           second: coarse, right on the average) */
+#define SEC_F() ((uint16_t)*(volatile uint32_t *)((uintptr_t)&gTicks | 0x20000000))
+        extern uint32_t sec_t[];
+        volatile uint32_t *const st_ = (volatile uint32_t *)((uintptr_t)sec_t | 0x20000000); static uint32_t sacc[2];
+        const uint16_t fa = SEC_F();
+#endif
         { int n = sec_bg_job(SEC_V, (int)(j & 1));
           TR(11, n);
+#ifdef SEC_TIMES
+          const uint16_t fb = SEC_F(); sacc[0] += (uint16_t)(fb - fa); st_[22] = sacc[0];
+#endif
           if (n & 0x3FFF) { sec_list_copy(j, n & 0x3FFF);
 #ifdef BG2_MORE
               n = sec_bg_more(SEC_V, n);                      /* (GoT docs/55: a new screen's entries, the list continued) */
 #endif
           }
+#ifdef SEC_TIMES
+          sacc[1] += (uint16_t)(SEC_F() - fb); st_[23] = sacc[1];
+#endif
+#ifdef SAP_TIMES
+          SEC_BUSY = SEC_BUSY + (*(volatile uint32_t *)((uintptr_t)&gTicks | 0x20000000) - sb0_);
+#endif
           SEC_N = n; }
 #else
         SEC_N = sec_bg_job(SEC_V, (int)(j & 1));
@@ -462,7 +490,7 @@ static uint32_t __attribute__((noinline)) wdt_now(void)            /* ticks of 4
         return (c + ((f & 0x80) && w < 128)) << 8 | w;   /* (a wrap whose interrupt is not taken yet) */
     }
 }
-#ifdef SEC_TIMES
+#if defined(SEC_TIMES) || defined(SAP_TIMES)
 uint32_t sap_wdt(void) { return wdt_now(); }                  /* (docs/67: for rt_spr.c's timings) */
 #endif
 static void prof_init(void)
@@ -953,10 +981,12 @@ static void pic_extras(const V32 *v, uint32_t num)
    (read from an SDRAM dump): [0] the game from one display start to the next, [1] waiting for the picture before to
    be shown, [2] the background's list (the master), [3] then waiting for the secondary's sprites, [4] sending the
    list, [5] pictures, [6] hook-to-hook over one refresh's ticks */
-uint32_t sec_t[16]; static uint32_t sec_last;
+uint32_t sec_t[24]; static uint32_t sec_last;   /* (docs/123: [16] the sprites' cells converted ahead, [17] the wait for the swap, [18] the next picture's reads, [19] then the wait for the secondary, [20] the picture applied or read, [21] the verify) */
+#define SEC_X(i, stmt) do { const uint32_t x_ = wdt_now(); stmt; sec_t[i] += wdt_now() - x_; } while (0)
 #define SEC_T(i, a) do { const uint32_t n_ = wdt_now(); sec_t[i] += n_ - (a); (a) = n_; } while (0)
 #else
 #define SEC_T(i, a) do { } while (0)
+#define SEC_X(i, stmt) do { stmt; } while (0)
 #endif
 #ifdef DX_PLAY
 /* PLAY=1 (docs/70): the game played with the controller, and a menu over it. The pad comes each picture through the
@@ -1106,7 +1136,7 @@ static void play_pad(void)                                    /* (draw_hook: the
 }
 #endif
 #ifdef DX_ENGINE
-static void eng_prefetch(void);
+static int eng_prefetch(void);
 #ifdef GOT_MENU
 #include "menu.c"                                          /* (docs/56: the options menu's picture) */
 #endif
@@ -1137,7 +1167,7 @@ static void draw_hook(V32 *v)
 #ifdef PIC_AHEAD
     pic_ahead(v);                                             /* (docs/123: before the blank, off the frame buffer's time) */
 #ifdef SPR_BIGCACHE
-    spr_prewarm(v);
+    SEC_X(16, TM(tm_prew, spr_prewarm(v)));
 #endif
 #endif
 #ifdef DX_CONDIAG
@@ -1146,7 +1176,7 @@ static void draw_hook(V32 *v)
     if (pace_req >= 0) {
 #ifdef BG2_DRAW
         CRUMB_M(0x11);
-        TM(tm_wswap, pal_wait(0x11));                         /* (on screen, its colours in: pace_vbi saw the swap) */
+        SEC_X(17, TM(tm_wswap, pal_wait(0x11)));                         /* (on screen, its colours in: pace_vbi saw the swap) */
         TR(3, 0);
         CRUMB_M(0x51);
         LT_MARK(0);
@@ -1222,10 +1252,24 @@ static void draw_hook(V32 *v)
 #ifdef SEC_BG
         SEC_T(2, ta);
 #ifdef DX_ENGINE
-        if (SEC_DONE != job) eng_prefetch();                  /* (docs/122: the next picture's reads, while the secondary works) */
+        /* docs/123: the next picture's reads while the secondary works (Dracula X docs/122) - asked again while the master
+           waits: v49 asked once, and with STEADY BLINK an odd frame (every other time) left the whole wait unused - in
+           ares the master waited 10.6 ms a picture in stage 1 (42-95 ms in the slow ones) and then read for 6.6. At most
+           three reads thrown away a picture (the game writing meanwhile) */
+        {   int got = 0, bad = 0;
+            while (SEC_DONE != job) {
+                if (!got && bad < 3) { int r = 0; SEC_X(18, r = eng_prefetch()); if (r > 0) got = 1; else if (r < 0) bad++;
+#ifdef SEC_TIMES
+                    sec_t[r > 0 ? 13 : r < 0 ? 14 : 10]++;    /* (docs/123: filled / thrown away / nothing to read yet) */
 #endif
-        TM(tm_wlist, while (SEC_DONE != job) { CDG_SPIN(0x12); for (int i = 0; i < 64; i++) __asm__ volatile(""); });   /* (the list made; docs/116: the
-                                                     SDRAM read past the cache each 64 steps - the bus the secondary's) */
+                }
+                SEC_X(19, TM(tm_wlist, for (int n = 0; n < 24 && SEC_DONE != job; n++) { CDG_SPIN(0x12); for (int i = 0; i < 64; i++) __asm__ volatile(""); }));
+            }                                         /* (the list made; docs/116: the SDRAM read past the cache each 64
+                                                         steps - the bus the secondary's) */
+        }
+#else
+        while (SEC_DONE != job) { CDG_SPIN(0x12); for (int i = 0; i < 64; i++) __asm__ volatile(""); }
+#endif
 #ifdef DX_ENGINE
         TR(4, SEC_N);
         const int n = SEC_N & 0x3FFF; bg2_pairs = (SEC_N & 0x8000) != 0;

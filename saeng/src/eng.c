@@ -358,8 +358,14 @@ static void gm_stats(uint32_t f)
             if (all) { gm_stv.tread = (uint8_t)(tm_read * 100u / all); gm_stv.tdraw = (uint8_t)(tm_draw * 100u / all);
                 gm_stv.tcells = (uint8_t)(tm_cells * 100u / all); gm_stv.twlist = (uint8_t)(tm_wlist * 100u / all);
                 gm_stv.twswap = (uint8_t)(tm_wswap * 100u / all); }
-            tm_read = tm_draw = tm_cells = tm_wlist = tm_wswap = 0; }
+            {   static uint32_t c0, s0, b0; const uint32_t c = sec_t[2], sp = sec_t[15], bz = SEC_BUSY;
+                if (all) { gm_stv.tclr = (uint8_t)((c - c0) * 100u / all); gm_stv.tspr = (uint8_t)((sp - s0) * 100u / all);
+                    gm_stv.tprew = (uint8_t)(tm_prew * 100u / all); }
+                { const uint32_t d = now - t0; gm_stv.tsec = (uint8_t)(d ? (bz - b0) * 100u / d : 0); }
+                c0 = c; s0 = sp; b0 = bz; }
+            tm_read = tm_draw = tm_cells = tm_wlist = tm_wswap = tm_prew = 0; }
 #endif
+        gm_diag_new = 1;                                      /* (docs/123: DIAGNOSTICS draws them) */
         t0 = now; f0 = f; n = 0; worst = 0; most = 0;
     }
 }
@@ -576,7 +582,11 @@ static void sap_tick(uint32_t f)
 #define PK_FILE 0x081000u                                     /* (the pack's first byte: bank 1 + 4 KB; SAPFWTAB.BIN at bank 1) */
 #define PK_LBA0 3590u                                         /* (track 2's first LBA: the disc's table) */
 #ifndef PK_BUF
+#ifdef SEC_TIMES
+#define PK_BUF 3072                                           /* (the timed diagnostic build: room for its sums) */
+#else
 #define PK_BUF 4096                                           /* (SDRAM is nearly full: 4 KB of packed bytes, ~3 sectors a page switch) */
+#endif
 #endif
 static uint32_t pk_n, pk_nu, pk_data, pk_pages, pk_busy, pk_bad;
 static uint32_t pk_lo = 1, pk_hi;                             /* (the pack's bytes [pk_lo, pk_hi) in pk_buf: none) */
@@ -1583,22 +1593,24 @@ static struct {
     uint16_t color[512], sat[256], r[4], lines[224 * 2];
 } eng_stg;
 static uint32_t eng_stg_used, eng_stg_more;
-static void eng_prefetch(void)
+/* (docs/123: returns 1 the staging filled, 0 nothing to read yet - no newer frame, or an odd one with STEADY BLINK -,
+   -1 read and thrown away: draw_hook asks again while it waits for the secondary) */
+static int eng_prefetch(void)
 {
     eng_stg.ok = 0;
 #ifdef SAP_V10PIC
-    if (eng_sync) return;
+    if (eng_sync) return 0;
 #endif
 #ifdef SAP_QUIET
-    if (!ENG_SPR_ON(ENG_R(ENG_W6, 0x20E06))) return;          /* (docs/82: such pictures read when the game is idle) */
+    if (!ENG_SPR_ON(ENG_R(ENG_W6, 0x20E06))) return 0;        /* (docs/82: such pictures read when the game is idle) */
 #endif
     const uint32_t f = ENG_R(ENG_W6, 0x20E08);
-    if (f == eng_last) return;                                /* (no newer frame yet) */
-    if (gm_steady && sap_in && (f & 1)) { eng_odd_grab(f); return; }   /* (docs/91: STEADY BLINK - even frames, in play) */
+    if (f == eng_last) return 0;                              /* (no newer frame yet) */
+    if (gm_steady && sap_in && (f & 1)) { eng_odd_grab(f); return 0; }   /* (docs/91: STEADY BLINK - even frames, in play) */
     eng_stg.r[0] = ENG_R(ENG_W6, 0x20E00); eng_stg.r[1] = ENG_R(ENG_W6, 0x20E02); eng_stg.r[2] = ENG_R(ENG_W6, 0x20E04);
     eng_stg.r[3] = ENG_R(ENG_W6, 0x20E06);
     for (int l = 0; l < 224; l++) { eng_stg.lines[2 * l] = ENG_R(ENG_W6, 0x21000 + 2 * l); eng_stg.lines[2 * l + 1] = ENG_R(ENG_W6, 0x21200 + 2 * l); }
-    if (ENG_R(ENG_W6, 0x20E08) != f) return;                  /* (the frame ended meanwhile: the snapshot not one frame's) */
+    if (ENG_R(ENG_W6, 0x20E08) != f) return -1;               /* (the frame ended meanwhile: the snapshot not one frame's) */
     const uint32_t sb = ENG_W6 + 0x20000; int nb = 0, more = 0;
     for (int k = 0; k < 512; k++) {
         const uint16_t s = ENG_R(sb, 2 * k);
@@ -1608,7 +1620,7 @@ static void eng_prefetch(void)
         eng_blk_read(k, eng_stg.data[nb]);
         nb++;
 #ifdef SAP_V10PIC
-        if ((int16_t)(s - (uint16_t)f) > 0 && !ENG_SPR_ON(eng_stg.r[3])) { eng_sync = 60; return; }
+        if ((int16_t)(s - (uint16_t)f) > 0 && !ENG_SPR_ON(eng_stg.r[3])) { eng_sync = 60; return 0; }
 #endif
     }
     for (int i = 0; i < 512; i++) eng_stg.color[i] = ENG_R(ENG_W6, 0x20800 + 2 * i);
@@ -1617,11 +1629,12 @@ static void eng_prefetch(void)
         int n = 0;
         for (int k = 0; k < 512; k++) {
             const uint16_t s = ENG_R(sb, 2 * k);
-            if (n < nb && eng_stg.blk[n] == k) { if (s != eng_stg.st[n]) { eng_mix++; return; } n++; }
-            else if (s != eng_stamp[k] && !more) { eng_mix++; return; }
+            if (n < nb && eng_stg.blk[n] == k) { if (s != eng_stg.st[n]) { eng_mix++; return -1; } n++; }
+            else if (s != eng_stamp[k] && !more) { eng_mix++; return -1; }
         }
     }
     eng_stg.f = f; eng_stg.nb = nb; eng_stg.more = more; eng_stg.ok = 1;
+    return 1;
 }
 static void eng_apply(void)                                   /* (eng_picture and eng_scroll, from the staging) */
 {
@@ -2031,7 +2044,7 @@ static void eng_main(void)
         CDG_WHERE = 4;
 #endif
         CRUMB_M(4);
-        TM(tm_read, PF(3, if (stg) eng_apply(); else {
+        TM(tm_read, PF(3, SEC_X(20, if (stg) eng_apply(); else {
             /* docs/76: the picture's VRAM is read while the game goes on. Read, then look at the stamps again: one that
                moved means the game wrote meanwhile (the map half of one pose, half of the next) - the changed blocks are
                read again, with the frame that is whole by then, up to four times */
@@ -2079,7 +2092,7 @@ static void eng_main(void)
                 g = ENG_R(ENG_W6, 0x20E08); eng_last = g;
             }
 #endif
-            eng_scroll(); } eng_verify()));
+            eng_scroll(); }); SEC_X(21, eng_verify())));
 #ifdef SAP_TRACE
         { extern void sap_trace(uint32_t, uint32_t); sap_trace(2, eng_last); }
 #endif

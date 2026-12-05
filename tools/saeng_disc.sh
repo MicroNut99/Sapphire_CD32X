@@ -227,6 +227,51 @@ s=s.replace(a,"int bg2_ntchg, bg2_x32_spr;   /* (Sapphire docs/116: the tiles ch
 open(p,'w').write(s)
 PYE
 fi
+# docs/123 (SCANFAST=0 without): bg2_frame's walk of every map entry for the tiles that changed (most pictures of a
+# stage: its tile animation) was a tenth of the secondary's time in ares, 28 % of its list work. An entry whose tile lies
+# outside the changed tiles' range is passed without the bit test: the list's time 28.9 -> 24.7 ms a picture (ares,
+# stage 1). (Tried on top, no further gain and a slower recount: each 16 entries' tile range kept beside upal)
+if [ "${SCANFAST:-1}" = 1 ]; then
+  python3 - "$B/tools/m3rt/rt_bg2.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="""    if (ntchg) for (int a = 0; a < ne; a++) { const uint16_t e = v->vram[a]; const unsigned t = e & 0x7FF;
+        if (tchg[t >> 3] & B8(t & 7)) { set_dirty(b, a); b->used[e >> 12] |= tget(b, T_MASK(t)) & ~1u; } }
+"""
+assert s.count(a)==1
+s=s.replace(a,"""    if (ntchg) {                                  /* (Sapphire docs/123: the changed tiles' range first, then their byte) */
+        unsigned lo = 0, hi = 255;
+        while (lo < 255 && !tchg[lo]) lo++;
+        while (hi > lo && !tchg[hi]) hi--;
+        const unsigned t0 = lo * 8, span = hi * 8 + 7 - t0; const uint16_t *vp = v->vram;
+        for (int a = 0; a < ne; a++) { const unsigned e = vp[a]; const unsigned t = e & 0x7FF;
+            if (t - t0 > span) continue;
+            const unsigned m = tchg[t >> 3]; if (!m) continue;
+            if (m & B8(t & 7)) { set_dirty(b, a); b->used[e >> 12] |= tget(b, T_MASK(t)) & ~1u; } }
+    }
+""")
+open(p,'w').write(s)
+PYE
+fi
+# docs/123: DIAGNOSTICS' third line - the sprite drawing's own timings (sap_spr.patch's, docs/67) built with SAP_TIMES too
+if [ "${TIMES:-1}" = 1 ]; then
+  sed -i 's/^#ifdef SEC_TIMES$/#if defined(SEC_TIMES) || defined(SAP_TIMES)/' "$B/tools/m3rt/rt_spr.c"
+  # (their sums in rt_cdpos - the recompiled game's disc table, 1 KB the engine build never touches: the bss is full)
+  python3 - "$B/tools/m3rt/rt_spr.c" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="uint32_t sap_wdt(void); extern uint32_t sec_t[];"
+assert s.count(a)==1
+s=s.replace(a,"""uint32_t sap_wdt(void);
+#ifdef SEC_TIMES
+extern uint32_t sec_t[];
+#else
+extern uint16_t rt_cdpos[512];
+#define sec_t ((uint32_t *)(((uintptr_t)rt_cdpos + 3) & ~(uintptr_t)3))
+#endif""",1)
+open(p,'w').write(s)
+PYE
+fi
 # docs/116 (SPRBOX=0 without): a sprite's old box, to be cleared, is worked out again from its entry - over the lines
 # sprites show on now (spr_ytop / spr_ylim). When those moved and the old box lies outside them, geo() returns 0 and
 # leaves the box unset: spr_clear then ran with garbage rows (ares, recording playL, the briefing before stage 4: the
