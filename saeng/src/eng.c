@@ -683,6 +683,16 @@ static int pk_sector(uint32_t s, uint8_t *out)               /* track 2's sector
     for (int i = 0; i < 2048; i++) h = (h ^ out[i]) * 0x01000193u;
     return h == pk_be32(0x14 + 4 * pk_n + 4 * (pk_nu + 1) + 4 * s);
 }
+/* docs/122 (the owner's v48 videos: the game at 42-49 frames a second at NOW LOADING, 32 in a briefing, 60 in a stage):
+   the machine stands still while it wants a sector, and the sector is given only here, between two pictures. A picture
+   takes the master ~20 ms on the console, a sector is wanted every ~13 ms of the game's time when it reads its disc: the
+   game ran at the pictures' pace (FPS = PIC on the console's DIAGNOSTICS; ares with a master slowed to the console's
+   pace: FPS = PIC = 21 at NOW LOADING and in the briefing). While sectors are wanted, eng_main now draws a picture at
+   most every ENG_FEED_PIC sixtieths and feeds the rest of the time */
+#ifndef ENG_FEED_PIC
+#define ENG_FEED_PIC 4
+#endif
+static uint32_t eng_fed_t = 0x80000000u, eng_fed_n, eng_pic_t;
 static void eng_feed(void)
 {
     if (!(ENG_R(ENG_W7, 0x40004) & 2)) return;                 /* (no sector wanted, or the port has it) */
@@ -716,6 +726,7 @@ static void eng_feed(void)
     if (again != lba) return;                                 /* (a seek in between: the next pass gives the new one) */
     const volatile uint16_t *sp = (const volatile uint16_t *)(ENG_W7 + 0x46000u);
     for (int i = 0; i < 2048; i++) (void)sp[eng_sec[i]];      /* + 0x46000 + (byte << 1): the byte, in order */
+    eng_fed_t = gTicks; eng_fed_n++;                          /* (docs/122: the game reads its disc - eng_main draws less meanwhile) */
 #if defined(SAP_ADPCM) && !defined(SAP_NOTAKE)
     {   /* (docs/67: the take, for the secondary's ADPCM loads - with the sound log's write pointer now: the machine stands
            still while a sector is wanted, so every log entry before the take is in, none after) */
@@ -1977,6 +1988,8 @@ static void eng_main(void)
         }
 #endif
         if (f == eng_last) continue;
+        if (ENG_FEED_PIC && gTicks - eng_fed_t <= 3u && gTicks - eng_pic_t < (uint32_t)ENG_FEED_PIC && !gm_open) continue;   /* (docs/122) */
+        eng_pic_t = gTicks;
         /* docs/91 (the owner: "then work on it"), STEADY BLINK: the game draws some things in two versions on alternate
            frames - the bombs' white disc / blue ball, dying enemies red / dark, faces and signs on / off - seen on a
            television as a blend. A picture every 2-3 frames caught either at random: a slow, uneven flicker. With it on,
@@ -2077,6 +2090,9 @@ static void eng_main(void)
         CDG_WHERE = 5;
 #endif
         CRUMB_M(5);
+#ifdef SAP_PICSPIN
+        for (volatile uint32_t n = SAP_PICSPIN; n; n--) { }   /* (docs/122, test builds only: a slower master, as the console's) */
+#endif
         TM(tm_draw, PF(4, draw_hook(&eng_v)));
 #ifdef DX_PROF
         pf_pics++;
