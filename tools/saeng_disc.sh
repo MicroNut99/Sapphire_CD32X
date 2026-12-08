@@ -38,8 +38,11 @@ cp "$REPO/saeng/game_files.h" "$B/stack/subcpu/game_files.h"
 mkdir -p "$B/tools/m3rt" "$B/tools/m2host" "$B/gen" "$B/saeng/cd"
 mkdir -p "$B/.dx"; git -C "$DX" archive "$DXREV" tools/m3rt tools/m2host tools/m2_machine.py tools/m2_recomp.py tools/huc6280.py | tar x -C "$B/.dx"
 cp "$B/.dx"/tools/m3rt/* "$B/tools/m3rt/"; cp "$B/.dx"/tools/m2host/* "$B/tools/m2host/"
-patch -s -p1 -d "$B/tools/m3rt" < "$GOT/tools/bg2/rt_bg2.patch"
-patch -s -p1 -d "$B/tools/m3rt" < "$GOT/tools/bg2/rt_spr.patch"
+# docs/124: Gate of Thunder's two patches taken at GOTREV (default 4a438c6, 12 Nov 2026 - the version v50's ROM was built
+#   with: this script at d222960 with it gives v50's ROM byte for byte; Gate of Thunder's later patches no longer apply here)
+GOTREV=${GOTREV:-4a438c6}
+git -C "$GOT" show "$GOTREV:tools/bg2/rt_bg2.patch" | patch -s -p1 -d "$B/tools/m3rt"
+git -C "$GOT" show "$GOTREV:tools/bg2/rt_spr.patch" | patch -s -p1 -d "$B/tools/m3rt"
 patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_spr.patch"
 patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_spr2.patch"   # (docs/76: two cells of a picture never share a cache slot)
 patch -s -p1 -d "$B/tools/m3rt" < "$REPO/tools/sap_bg2.patch"
@@ -557,6 +560,43 @@ s=s.replace(a,"""        cmpi.w  #0x1000,d0
         lsr.w   #4,d0                   | its line
         cmp.w   d0,d2
         blo.b   19f                     | not yet
+28:
+        move.w  #0x2300,sr
+        move.w  #0x2400,sr
+19:
+""")
+open(p,'w').write(s)
+PYE
+# docs/124 (SPLITWAIT=0 without; with HWINDUE): the score bar's top edge jumped a line in 496 of 14,232 frames of the
+# owner's v45 video (docs/119). The window above is open only at a list's control runs. When the split falls at the end
+# of the line being drawn (the line about to be drawn = the split's), its H interrupt is not pending yet: the window
+# passed empty, and the next control run could come after the line had begun - the split a line late. Now the list waits
+# there, interrupts in, until hint_vs has taken that split (vs_pos moves) - at most about three lines, one or two splits
+# a picture. A split already late (past its line) is let in at once, as before. The console decides: ares shows no jump
+[ "${HWINDUE:-1}" = 1 ] && [ "${SPLITWAIT:-1}" = 1 ] && python3 - "$B/stack/subcpu/hw_md.s" <<'PYE'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a="""        cmp.w   d0,d2
+        blo.b   19f                     | not yet
+28:
+        move.w  #0x2300,sr
+        move.w  #0x2400,sr
+19:
+"""
+assert s.count(a)==1
+s=s.replace(a,"""        cmp.w   d0,d2
+        blo.b   19f                     | not yet
+        bhi.b   28f                     | (Sapphire docs/124) already past its line: let it in now
+        move.w  2(a3),d0                | (docs/124) the split falls at this line's end: wait for its H interrupt,
+        move.w  #0x2300,sr              | interrupts in, until hint_vs has taken it (vs_pos moves; ~3 lines at most)
+        moveq   #47,d2
+27:
+        cmp.w   2(a3),d0
+        bne.b   26f
+        dbra    d2,27b
+26:
+        move.w  #0x2400,sr
+        bra.b   19f
 28:
         move.w  #0x2300,sr
         move.w  #0x2400,sr
