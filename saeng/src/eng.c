@@ -1493,9 +1493,17 @@ static void eng_scroll_bands(void)
        most pictures of a stage, a command each) */
     const unsigned hm = (eng_v.MWR & 0x40) ? 0x1FF : 0xFF;
     int n = 0; unsigned last = 0xFFFF;
-    for (int l = 0; l < 224 && n < 16; l++) {
+    for (int l = 0; l < 224; l++) {
         const unsigned v = (unsigned)(eng_lines[2 * l + 1] - l) & hm;
-        if (v != last) { eng_vw[n++] = (uint32_t)l << 20 | v << 10 | v; last = v; }
+        if (v != last) {                                      /* Sapphire docs/125: past 16 bands the last place is the picture's
+                                                                 last band - the status bar's: stage 1's ceiling (a band
+                                                                 a line or two, 16-30 of them) left the bar out for 2.5 s,
+                                                                 its lines at the ceiling's last V. The bands between the
+                                                                 15th and the last keep the 15th's V */
+            if (n < 16) eng_vw[n++] = (uint32_t)l << 20 | v << 10 | v;
+            else eng_vw[15] = (uint32_t)l << 20 | v << 10 | v;
+            last = v;
+        }
     }
     /* docs/89: the playfield's V passing the status bar's (both $01F in stage 1) made one band for a picture or two:
        the splits were turned off, then on again - the top put back late, the first lines at the old V. The splits now
